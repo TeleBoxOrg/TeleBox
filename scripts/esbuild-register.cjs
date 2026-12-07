@@ -106,7 +106,7 @@ function compileTS(module, filename) {
   let code = result.code;
   if (code.startsWith('var __')) {
     code = stripHelpers(code);
-    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField } = require(${JSON.stringify(HELPERS_PATH)});\n`;
+    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField, __typeError, __accessCheck, __privateGet, __privateAdd, __privateSet, __privateMethod } = require(${JSON.stringify(HELPERS_PATH)});\n`;
     code = helpersRequire + code;
   }
 

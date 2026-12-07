@@ -57,7 +57,7 @@ function precompileFile(tsPath, relPath) {
   if (helpersWereStripped) {
     code = stripHelpers(code);
     // Prepend require for shared helpers
-    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField } = require(${JSON.stringify(HELPERS_PATH)});\n`;
+    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField, __typeError, __accessCheck, __privateGet, __privateAdd, __privateSet, __privateMethod } = require(${JSON.stringify(HELPERS_PATH)});\n`;
     code = helpersRequire + code;
   }
 
