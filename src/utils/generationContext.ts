@@ -189,7 +189,19 @@ export class GenerationContext {
     if (this.signal.aborted) {
       return Promise.reject(toError(this.abortCause));
     }
-    return this.trackTask(factory(this.signal), options);
+    const entry: TaskEntry = {
+      promise: Promise.resolve(),
+      label: options?.label ?? "task",
+    };
+    this.tasks.add(entry);
+    // Establish identity before invoking the factory so busy checks and drain
+    // can exclude the task that is requesting a reload, including after await.
+    const task = this.currentTaskStorage.run(entry, async () => await factory(this.signal));
+    entry.promise = task;
+    task.finally(() => {
+      this.tasks.delete(entry);
+    }).catch(() => undefined);
+    return task;
   }
 
   // ── 定时器（自动清理） ──
