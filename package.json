@@ -55,7 +55,7 @@
     "jimp": "^2.2.0",
     "js-yaml": "^5.5.0",
     "lodash": "^4.17.21",
-    "lowdb": "^7.0.1",
+    "lowdb": "^8.0.0",
     "lru-cache": "^11.5.3",
     "modern-gif": "^2.0.4",
     "node-schedule": "^2.1.2",
