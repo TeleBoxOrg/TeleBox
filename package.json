@@ -36,7 +36,7 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/cron": "^2.4.3",
     "@types/js-yaml": "^4.0.9",
-    "@types/lodash": "^4.17.27",
+    "@types/lodash": "^4.17.28",
     "@types/lowdb": "^2.0.3",
     "@types/node": "^26.6.11",
     "@types/opencc-js": "^1.4.2",
