@@ -44,16 +44,14 @@ class CronManager {
       if (context?.signal.aborted) return;
       taskState.running += 1;
       taskState.executionsStarted += 1;
-      const task = Promise.resolve(handler()).finally(() => {
+      const task = (context
+        ? context.runTask(async () => { await handler(); }, { label: `cron:${name}:execution` })
+        : Promise.resolve().then(handler)
+      ).finally(() => {
         taskState.running = Math.max(0, taskState.running - 1);
         taskState.executionsFinished += 1;
       });
-      if (context) {
-        context.trackTask(task, { label: `cron:${name}:execution` });
-        task.catch(console.error);
-      } else {
-        task.catch(console.error);
-      }
+      task.catch(console.error);
     });
 
     taskState.job = job;
