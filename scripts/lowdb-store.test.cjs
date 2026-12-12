@@ -128,6 +128,26 @@ test('repeated small writes append minimal ops, not whole-state copies', async (
   }
 });
 
+test('plain snapshots survive a root replace; stale views degrade to undefined', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 't.json');
+    const db = await openStore(file, { a: { _updatedAt: 7 }, b: { _updatedAt: 8 } });
+    const snapshot = JSON.parse(JSON.stringify(db.data));
+    const staleView = { ...db.data };
+    db.data = {};
+    assert.equal(snapshot.a._updatedAt, 7);
+    assert.equal(staleView.a?._updatedAt, undefined);
+    db.data.a = { _updatedAt: snapshot.a._updatedAt || 0 };
+    await db.write();
+    const again = await openStore(file, {});
+    assert.equal(again.data.a._updatedAt, 7);
+    again.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test(':memory: stores stay independent of the registry', async () => {
   const a = await openStore(':memory:', { x: 1 });
   const b = await openStore(':memory:', { x: 2 });

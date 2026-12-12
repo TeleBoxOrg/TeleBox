@@ -350,7 +350,7 @@ async function rebuildPluginDb(db: Awaited<ReturnType<typeof getDatabase>>): Pro
 
   let written = 0;
   const now = Date.now();
-  const oldData = { ...db.data };
+  const oldData = JSON.parse(JSON.stringify(db.data));
   db.data = {};
 
   for (const name of localNames) {

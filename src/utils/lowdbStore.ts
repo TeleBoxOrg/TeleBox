@@ -99,13 +99,18 @@ function recording(
       proxy = new Proxy(target, {
         get(_t, prop) {
           if (prop === "toJSON") return () => resolve(path);
-          if (typeof prop === "symbol") return Reflect.get(resolve(path), prop);
+          const node = resolve(path);
+          if (node == null) return undefined;
+          if (typeof prop === "symbol") return Reflect.get(node, prop);
           const value = resolve([...path, prop]);
           if (typeof value !== "object" || value === null) return value;
           return view([...path, prop]);
         },
         set(_t, prop, value) {
-          if (typeof prop === "symbol") return Reflect.set(resolve(path), prop, value);
+          if (typeof prop === "symbol") {
+            const node = resolve(path);
+            return node == null ? false : Reflect.set(node, prop, value);
+          }
           ensureSpine(path);
           proxies.clear();
           // Store a plain copy: assigned values may embed recording proxies
@@ -118,7 +123,10 @@ function recording(
           return ok;
         },
         deleteProperty(_t, prop) {
-          if (typeof prop === "symbol") return Reflect.deleteProperty(resolve(path), prop);
+          if (typeof prop === "symbol") {
+            const node = resolve(path);
+            return node == null ? false : Reflect.deleteProperty(node, prop);
+          }
           ensureSpine(path);
           proxies.clear();
           const ok = Reflect.deleteProperty(resolve(path), prop);
@@ -126,17 +134,21 @@ function recording(
           return ok;
         },
         ownKeys() {
-          return Reflect.ownKeys(resolve(path));
+          const node = resolve(path);
+          return node == null ? [] : Reflect.ownKeys(node);
         },
         getOwnPropertyDescriptor(_t, prop) {
-          const desc = Reflect.getOwnPropertyDescriptor(resolve(path), prop);
+          const node = resolve(path);
+          if (node == null) return undefined;
+          const desc = Reflect.getOwnPropertyDescriptor(node, prop);
           if (desc && "value" in desc && typeof desc.value === "object" && desc.value !== null) {
             desc.value = view([...path, prop as string]);
           }
           return desc;
         },
         has(_t, prop) {
-          return prop in resolve(path);
+          const node = resolve(path);
+          return node != null && prop in node;
         },
       });
       proxies.set(key, proxy);
@@ -174,6 +186,7 @@ export async function openStore<T extends object>(file: string, init: T): Promis
   function resolve(p: string[]): any {
     let node: any = overlay.get(keyOf([])) ?? db.data;
     for (let i = 0; i < p.length; i++) {
+      if (node == null) return undefined;
       const ov = overlay.get(keyOf(p.slice(0, i + 1)));
       node = ov !== undefined ? ov : node[p[i]];
     }
