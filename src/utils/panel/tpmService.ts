@@ -6,7 +6,7 @@
 import fs from "fs";
 import path from "path";
 import axios from "axios";
-import { JSONFilePreset } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import {
   createDirectoryInAssets,
   createDirectoryInTemp,
@@ -170,7 +170,7 @@ async function getMergedRemotePluginsIndex(): Promise<RemotePluginsIndex> {
 
 async function getDatabase() {
   const dbPath = path.join(createDirectoryInAssets("tpm"), "plugins.json");
-  return JSONFilePreset<Database>(dbPath, {});
+  return openStore<Database>(dbPath, {});
 }
 
 function listLocalPluginFiles(): string[] {

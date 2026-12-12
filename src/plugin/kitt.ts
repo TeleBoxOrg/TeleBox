@@ -6,7 +6,7 @@ import { Api } from "teleproto";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import { cronManager } from "@utils/cronManager";
 import * as cron from "cron";
-import { JSONFilePreset } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import * as path from "path";
 import { getGlobalClient } from "@utils/runtimeManager";
 import { reviveEntities } from "@utils/tlRevive";
@@ -47,7 +47,7 @@ function getRemarkFromMsg(msg: Api.Message | string, n: number): string {
 }
 
 async function getDB() {
-  const db = await JSONFilePreset(filePath, {
+  const db = await openStore(filePath, {
     tasks: [] as Array<{
       id: string;
       remark?: string;

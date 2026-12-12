@@ -3,7 +3,7 @@ import type { AgentConfig, AIProvider, ChatMessage, AgentScope, ProviderType } f
 // plugins/agent/store.ts
 import import_fs2 = require("fs");
 import import_path2 = require("path");
-import import_node = require("lowdb/node");
+import { openStore, type Store } from "@utils/lowdbStore";
 import import_pathHelpers = require("@utils/pathHelpers");
 const AGENT_DIR = (0, import_pathHelpers.createDirectoryInAssets)("agent", ["uai"]);
 const AGENT_CONFIG_PATH = import_path2.join(AGENT_DIR, "config.json");
@@ -169,7 +169,7 @@ function valueToKey(value: unknown): any {
   return String(value);
 }
 async function readConfig(): Promise<any> {
-  const db = await (0, import_node.JSONFilePreset)(AGENT_CONFIG_PATH, DEFAULT_CONFIG);
+  const db = await openStore(AGENT_CONFIG_PATH, DEFAULT_CONFIG);
   const data: any = db.data;
   const migrated = migrateLegacyAgentData(data);
   data.prompts = data.prompts || {};
@@ -192,7 +192,7 @@ async function readConfig(): Promise<any> {
 async function updateConfig(mutator: (config: AgentConfig) => void) {
   let result;
   const operation = writeQueue.then(async () => {
-    const db = await (0, import_node.JSONFilePreset)(AGENT_CONFIG_PATH, DEFAULT_CONFIG);
+    const db = await openStore(AGENT_CONFIG_PATH, DEFAULT_CONFIG);
     migrateLegacyAgentData(db.data);
     result = await mutator(db.data);
     await db.write();

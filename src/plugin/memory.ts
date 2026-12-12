@@ -4,7 +4,7 @@ import { Api } from "teleproto";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import path from "path";
 import { getGlobalClient } from "@utils/runtimeManager";
-import { JSONFilePreset } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import {
   getCurrentGenerationContext,
   isRuntimeTransitioning,
@@ -80,7 +80,7 @@ let lastGcAt = 0;
 let lastSample: ReturnType<typeof getMemoryUsage> | null = null;
 
 async function initHealthConfig() {
-  const db = await JSONFilePreset<HealthConfig>(healthConfigPath, { ...DEFAULT_CONFIG });
+  const db = await openStore<HealthConfig>(healthConfigPath, { ...DEFAULT_CONFIG });
   // Migrate missing fields from reload-era configs
   let dirty = false;
   for (const [k, v] of Object.entries(DEFAULT_CONFIG) as [keyof HealthConfig, HealthConfig[keyof HealthConfig]][]) {
@@ -653,7 +653,7 @@ class MemoryPlugin extends Plugin {
 
   private async initStatusDB(): Promise<void> {
     try {
-      this.statusDb = await JSONFilePreset(this.STATUS_DB_PATH, {
+      this.statusDb = await openStore(this.STATUS_DB_PATH, {
         template: DEFAULT_TEMPLATE,
       });
     } catch (error) {

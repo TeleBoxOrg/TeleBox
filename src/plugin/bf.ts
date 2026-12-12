@@ -8,8 +8,7 @@ import * as path from "path";
 import * as crypto from "crypto";
 import * as os from "os";
 import { spawn, type ChildProcess } from "child_process";
-import { Low } from "lowdb";
-import { JSONFile } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import { getPrefixes } from "@utils/pluginManager";
 import type { GenerationContext } from "@utils/generationContext";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
@@ -90,14 +89,13 @@ interface FileInfo {
 
 // 配置管理类
 class ConfigManager {
-  private static db: Low<BackupConfig> | null = null;
+  private static db: Store<BackupConfig> | null = null;
 
-  static async getDB(): Promise<Low<BackupConfig>> {
+  static async getDB(): Promise<Store<BackupConfig>> {
     if (!this.db) {
       const configDir = createDirectoryInAssets("bf");
       const configPath = path.join(configDir, "bf_config.json");
-      const adapter = new JSONFile<BackupConfig>(configPath);
-      this.db = new Low<BackupConfig>(adapter, { target_chat_ids: [] });
+      this.db = await openStore<BackupConfig>(configPath, { target_chat_ids: [] });
       await this.db.read();
     }
     return this.db;

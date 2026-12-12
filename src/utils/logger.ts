@@ -1,4 +1,4 @@
-import { JSONFilePreset } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import * as path from "path";
 import dayjs from "dayjs";
@@ -90,7 +90,7 @@ class Logger {
       createDirectoryInAssets(this.DB_NAME),
       "config.json"
     );
-    this.db = await JSONFilePreset<LoggerConfig>(dbPath, { level: LogLevel.INFO });
+    this.db = await openStore<LoggerConfig>(dbPath, { level: LogLevel.INFO });
     this.level = this.db.data.level;
   }
 

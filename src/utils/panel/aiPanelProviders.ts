@@ -6,7 +6,7 @@
 
 import fs from "fs";
 import path from "path";
-import { JSONFilePreset } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import { logger } from "@utils/logger";
 import {
@@ -550,7 +550,7 @@ function registerSumPlugin(): void {
     getValues: async () => {
       if (!fs.existsSync(DB_PATH)) return {};
       try {
-        const db = await JSONFilePreset(DB_PATH, {
+        const db = await openStore(DB_PATH, {
           seq: "0", tasks: [],
           aiConfig: {
             providers: {},
@@ -590,7 +590,7 @@ function registerSumPlugin(): void {
       } catch { return {}; }
     },
     setValues: async (patch: Record<string, unknown>) => {
-      const db = await JSONFilePreset(DB_PATH, {
+      const db = await openStore(DB_PATH, {
         seq: "0", tasks: [],
         aiConfig: {
           providers: {} as Record<string, SumCustomProvider>,

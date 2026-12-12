@@ -6,8 +6,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { JSONFilePreset } from "lowdb/node";
-import type { Low } from "lowdb";
+import { openStore, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import type { PanelAdmin, PanelConfig } from "./types";
 
@@ -25,8 +24,8 @@ const DEFAULT_CONFIG: PanelConfig = {
   tunnelUrl: "",
 };
 
-let db: Low<PanelConfig> | null = null;
-let dbPromise: Promise<Low<PanelConfig>> | null = null;
+let db: Store<PanelConfig> | null = null;
+let dbPromise: Promise<Store<PanelConfig>> | null = null;
 
 function configPath(): string {
   return path.join(createDirectoryInAssets("panel"), "config.json");
@@ -38,12 +37,12 @@ function ensureSecret(cfg: PanelConfig): boolean {
   return true;
 }
 
-async function getDb(): Promise<Low<PanelConfig>> {
+async function getDb(): Promise<Store<PanelConfig>> {
   if (db) return db;
   if (!dbPromise) {
     dbPromise = (async () => {
       const file = configPath();
-      const instance = await JSONFilePreset<PanelConfig>(file, {
+      const instance = await openStore<PanelConfig>(file, {
         ...DEFAULT_CONFIG,
       });
       let dirty = false;

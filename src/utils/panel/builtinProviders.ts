@@ -5,7 +5,7 @@
 
 import fs from "fs";
 import path from "path";
-import { JSONFilePreset } from "lowdb/node";
+import { openStore, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import {
   getPrefixes,
@@ -200,7 +200,7 @@ function registerStatus(): void {
         createDirectoryInAssets("status"),
         "config.json",
       );
-      const db = await JSONFilePreset<{ template?: string }>(dbPath, {});
+      const db = await openStore<{ template?: string }>(dbPath, {});
       if (typeof patch.template === "string") {
         db.data.template = patch.template;
         await db.write();
