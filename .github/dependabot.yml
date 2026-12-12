@@ -9,6 +9,12 @@ updates:
       time: "09:00"
       timezone: "Asia/Shanghai"
     open-pull-requests-limit: 10
+    ignore:
+      # lowdb 8 rewrote the core (open()/JSONL) and dropped the "./node"
+      # subpath export plus Low/JSONFile/JSONFilePreset; src/ and plugins/
+      # import lowdb/node in 20+ modules. Guard: scripts/lowdb-compat.test.cjs
+      - dependency-name: "lowdb"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps"
       include: "scope"
