@@ -260,6 +260,21 @@ function getCommandFromMessage(
   return null;
 }
 
+function isMessageNotModifiedError(error: unknown): boolean {
+  if (!error) return false;
+  const err = error as {
+    errorMessage?: unknown;
+    message?: unknown;
+    name?: unknown;
+  };
+  if (err.errorMessage === "MESSAGE_NOT_MODIFIED") return true;
+  if (err.name === "MessageNotModifiedError") return true;
+  const text = `${typeof err.message === "string" ? err.message : ""} ${
+    typeof err.errorMessage === "string" ? err.errorMessage : ""
+  }`;
+  return /MESSAGE_NOT_MODIFIED|message (?:is )?not modified|message data is identical/i.test(text);
+}
+
 async function dealCommandPluginWithMessage(param: {
   cmd: string;
   isEdited?: boolean;
@@ -322,11 +337,17 @@ async function dealCommandPluginWithMessage(param: {
       await handler(targetMsg, trigger);
     }
   } catch (error) {
+    // A no-op edit is not a command failure: teleproto reports
+    // MessageNotModifiedError when a handler leaves the message text as-is.
+    // Logging it and trying to overwrite the message with an error string is
+    // noise (and the fallback edit can fail with the same error).
+    if (isMessageNotModifiedError(error)) return;
     console.error("Command handler error:", error);
     const errorMsg = `处理命令时出错：${error instanceof Error ? error.message : String(error)}`;
     try {
       await msg.edit({ text: errorMsg });
     } catch (editError) {
+      if (isMessageNotModifiedError(editError)) return;
       console.error("Failed to show command error message (client may be destroyed):", editError);
     }
   }
