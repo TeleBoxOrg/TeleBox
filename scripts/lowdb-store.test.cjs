@@ -225,6 +225,31 @@ test('replacing a parent clears stale child overlay views', async () => {
   }
 });
 
+test('lowdb/node compat exposes JSONFilePreset and Low for legacy plugins', async () => {
+  const dir = tmpDir();
+  try {
+    const { JSONFilePreset, Low, JSONFile } = require("lowdb/node");
+    const preset = await JSONFilePreset(path.join(dir, 'preset.json'), { n: 0 });
+    preset.data.n = 2;
+    await preset.write();
+
+    const low = new Low(new JSONFile(path.join(dir, 'low.json')), { n: 0, list: [] });
+    await low.read();
+    low.data.n += 1;
+    low.data.list.push('a');
+    await low.write();
+
+    const checkPreset = await JSONFilePreset(path.join(dir, 'preset.json'), { n: 0 });
+    assert.equal(checkPreset.data.n, 2);
+    const checkLow = new Low(new JSONFile(path.join(dir, 'low.json')), { n: 0, list: [] });
+    await checkLow.read();
+    assert.deepEqual(JSON.parse(JSON.stringify(checkLow.data)), { n: 1, list: ['a'] });
+    checkPreset.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test(':memory: stores stay independent of the registry', async () => {
   const a = await openStore(':memory:', { x: 1 });
   const b = await openStore(':memory:', { x: 2 });

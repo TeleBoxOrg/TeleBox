@@ -15,6 +15,7 @@
     "outDir": "./dist",
     "paths": {
       "@utils/*": ["./src/utils/*"],
+      "lowdb/node": ["./src/utils/lowdbNodeCompat.ts"],
       "*": ["./*"]
     }
   },

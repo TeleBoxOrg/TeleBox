@@ -115,3 +115,33 @@ function compileTS(module, filename) {
 
 require.extensions['.ts'] = compileTS;
 require.extensions['.tsx'] = compileTS;
+
+// lowdb 7 compatibility for stale plugins: they still do
+// `import { Low } from "lowdb"` (value import), but lowdb 8 only exports
+// `open`. Merge the compat classes into the module for plugin files only so
+// core's own `import { open } from "lowdb"` stays untouched.
+const Module = require('node:module');
+const originalLoad = Module._load;
+let lowdbCompat = null;
+function isPluginFilename(filename) {
+  return (
+    typeof filename === 'string' &&
+    (filename.includes(path.sep + 'plugins' + path.sep) ||
+      filename.includes(path.sep + 'src' + path.sep + 'plugin' + path.sep))
+  );
+}
+Module._load = function (request, parent, isMain) {
+  const loaded = originalLoad.apply(this, arguments);
+  if (request === 'lowdb' && isPluginFilename(parent?.filename)) {
+    if (!lowdbCompat) {
+      lowdbCompat = require(path.join(__dirname, '..', 'src', 'utils', 'lowdbNodeCompat.ts'));
+    }
+    return {
+      ...loaded,
+      Low: lowdbCompat.Low,
+      JSONFile: lowdbCompat.JSONFile,
+      JSONFilePreset: lowdbCompat.JSONFilePreset,
+    };
+  }
+  return loaded;
+};
