@@ -88,7 +88,22 @@ function recording(
   resolve: (p: string[]) => any,
   ensureSpine: (p: string[]) => void,
   ops: (Op | RootOp)[],
+  dropSubtree?: (p: string[]) => void,
 ): any {
+  // Deep plain snapshot of a path that honors every pending overlay node
+  // below it. A shallow resolve(path) sees stale child references (the
+  // overlay only replaces the cloned nodes), so JSON.stringify on a view
+  // would silently drop mutations made below that path.
+  function materialize(p: string[]): any {
+    const node = resolve(p);
+    if (Array.isArray(node)) return node.map((_, i) => materialize([...p, String(i)]));
+    if (node && typeof node === "object") {
+      const out: Record<string, any> = {};
+      for (const key of Object.keys(node)) out[key] = materialize([...p, key]);
+      return out;
+    }
+    return node;
+  }
   const proxies = new Map<string, any>();
   function view(path: string[]): any {
     const key = keyOf(path);
@@ -98,7 +113,7 @@ function recording(
       const target = Array.isArray(current) ? [] : {};
       proxy = new Proxy(target, {
         get(_t, prop) {
-          if (prop === "toJSON") return () => resolve(path);
+          if (prop === "toJSON") return () => materialize(path);
           const node = resolve(path);
           if (node == null) return undefined;
           if (typeof prop === "symbol") return Reflect.get(node, prop);
@@ -112,6 +127,10 @@ function recording(
             return node == null ? false : Reflect.set(node, prop, value);
           }
           ensureSpine(path);
+          // A replaced property invalidates any overlay copies of its
+          // previous value or descendants; otherwise reads keep resolving
+          // the stale shadowed copy until write().
+          dropSubtree?.([...path, prop]);
           proxies.clear();
           // Store a plain copy: assigned values may embed recording proxies
           // (plugins cache objects read from data); keeping them in the
@@ -128,6 +147,7 @@ function recording(
             return node == null ? false : Reflect.deleteProperty(node, prop);
           }
           ensureSpine(path);
+          dropSubtree?.([...path, prop]);
           proxies.clear();
           const ok = Reflect.deleteProperty(resolve(path), prop);
           if (ok) ops.push({ path, key: prop, del: true });
@@ -196,12 +216,28 @@ export async function openStore<T extends object>(file: string, init: T): Promis
     for (let i = 0; i <= p.length; i++) {
       const key = keyOf(p.slice(0, i));
       if (!overlay.has(key)) {
-        const parent = i === 0 ? (overlay.get(keyOf([])) ?? db.data) : resolve(p.slice(0, i - 1));
-        overlay.set(key, Array.isArray(parent) ? parent.slice() : { ...parent });
+        // Clone the node AT this path (not its parent): p.slice(0, i) is the
+        // container being copied. Cloning the parent copies the wrong level
+        // (e.g. for ["users", id] it put a copy of the root under `users`),
+        // so reads through a view returned root keys instead of the object's.
+        const node =
+          i === 0
+            ? (overlay.get(keyOf([])) ?? db.data)
+            : resolve(p.slice(0, i));
+        if (Array.isArray(node)) overlay.set(key, node.slice());
+        else if (node && typeof node === "object") overlay.set(key, { ...node });
+        else overlay.set(key, {});
       }
     }
   }
-  const rec = recording(resolve, ensureSpine, ops);
+  function dropSubtree(path: string[]): void {
+    const prefix = keyOf(path);
+    const childPrefix = prefix.slice(0, -1) + ",";
+    for (const key of Array.from(overlay.keys())) {
+      if (key === prefix || key.startsWith(childPrefix)) overlay.delete(key);
+    }
+  }
+  const rec = recording(resolve, ensureSpine, ops, dropSubtree);
   const data = rec.view;
   const store: Store<T> = {
     get data() {

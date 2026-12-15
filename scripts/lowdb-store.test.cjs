@@ -148,6 +148,83 @@ test('plain snapshots survive a root replace; stale views degrade to undefined',
   }
 });
 
+test('mutating a nested view keeps its own keys when spread and saved', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'users.json');
+    const db = await openStore(file, { users: {} });
+    db.data.users.u1 = { user_id: 1, is_enabled: false, mode: 'time' };
+    await db.write();
+
+    // autochangename sequence: read view, mutate field, spread, save
+    const settings = db.data.users.u1;
+    settings.is_enabled = true;
+    assert.equal(settings.user_id, 1);
+    assert.deepEqual(Object.keys(settings).sort(), ['is_enabled', 'mode', 'user_id']);
+    db.data.users.u1 = { ...settings };
+    await db.write();
+
+    const again = await openStore(file, { users: {} });
+    assert.deepEqual(again.data.users.u1, { user_id: 1, is_enabled: true, mode: 'time' });
+    assert.equal(again.data.users.u1.users, undefined, 'root keys must not leak into nested object');
+    again.close();
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('direct nested mutations persist without flattening or root leakage', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'nested.json');
+    const db = await openStore(file, {
+      users: { u1: { id: 1, profile: { name: 'x', tags: ['a'] } }, u2: { id: 2 } },
+      keep: { n: 1 },
+    });
+    db.data.users.u1.profile.name = 'y';
+    db.data.users.u1.profile.tags.push('b');
+    assert.equal(db.data.users.u1.id, 1);
+    assert.deepEqual(db.data.users.u2, { id: 2 });
+    assert.deepEqual(db.data.keep, { n: 1 });
+    // JSON.stringify / spread must see pending overlay mutations at any depth
+    assert.equal(JSON.parse(JSON.stringify(db.data)).users.u1.profile.name, 'y');
+    assert.deepEqual(JSON.parse(JSON.stringify(db.data.users.u1)).profile.tags, ['a', 'b']);
+    await db.write();
+
+    const again = await openStore(file, {});
+    assert.deepEqual(again.data.users.u1, { id: 1, profile: { name: 'y', tags: ['a', 'b'] } });
+    assert.deepEqual(again.data.users.u2, { id: 2 });
+    assert.deepEqual(again.data.keep, { n: 1 });
+    again.close();
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('replacing a parent clears stale child overlay views', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'replace.json');
+    const db = await openStore(file, { users: {} });
+    db.data.users.u1 = { id: 1, name: 'old' };
+    await db.write();
+    const child = db.data.users.u1;
+    child.name = 'pending';
+    db.data.users.u1 = { id: 1, name: 'new' };
+    assert.equal(db.data.users.u1.name, 'new');
+    assert.equal(child.name, 'new');
+    await db.write();
+    const again = await openStore(file, {});
+    assert.deepEqual(again.data.users.u1, { id: 1, name: 'new' });
+    again.close();
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test(':memory: stores stay independent of the registry', async () => {
   const a = await openStore(':memory:', { x: 1 });
   const b = await openStore(':memory:', { x: 2 });
