@@ -37,7 +37,7 @@
     "@types/cron": "^2.4.3",
     "@types/js-yaml": "^4.0.9",
     "@types/lodash": "^4.17.28",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/opencc-js": "^1.4.2",
     "@types/qrcode-terminal": "^0.12.2",
     "@vitalets/google-translate-api": "^9.2.1",
