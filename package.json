@@ -31,7 +31,7 @@
     }
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@types/archiver": "^8.0.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/cron": "^2.4.3",
@@ -51,10 +51,10 @@
     "dotenv": "^18.0.10",
     "emoji-db": "^16.0.1",
     "esbuild": "^0.28.2",
-    "jimp": "^2.3.0",
+    "jimp": "^2.3.1",
     "js-yaml": "^5.6.0",
     "lodash": "^4.17.21",
-    "lowdb": "^8.0.2",
+    "lowdb": "^8.0.3",
     "lru-cache": "^11.6.0",
     "modern-gif": "^2.0.4",
     "node-schedule": "^2.1.2",
@@ -66,12 +66,12 @@
     "smartcrop-sharp": "^2.0.8",
     "ssh2": "^1.15.0",
     "telegraf": "^4.16.3",
-    "teleproto": "^1.236.0",
+    "teleproto": "^1.237.0",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^7.0.2"
   },
   "devDependencies": {
     "esbuild-register": "^3.6.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }
