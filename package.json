@@ -68,7 +68,7 @@
     "telegraf": "^4.16.3",
     "teleproto": "^1.236.0",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "esbuild-register": "^3.6.0",
