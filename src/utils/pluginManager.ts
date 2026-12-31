@@ -5,6 +5,7 @@ import { NewMessageEvent, NewMessage } from "teleproto/events";
 import { getCachedAliasMap } from "./aliasDB";
 import { isMessageNotModifiedError } from "@utils/errors";
 import { getPrefixes, setPrefixes } from "./prefixes";
+import { parseCommandText } from "./commandParse";
 import { Api } from "teleproto";
 import { cronManager } from "./cronManager";
 import {
@@ -80,15 +81,19 @@ function normalizePath(filePath: string): string {
   return path.resolve(filePath);
 }
 
-function isProjectFile(filePath: string): boolean {
-  const normalized = normalizePath(filePath);
-  return normalized.startsWith(PROJECT_ROOT + path.sep);
+function isInsideDirectory(normalized: string, dir: string): boolean {
+  return normalized.startsWith(dir + path.sep);
 }
 
 function shouldPurgeCache(filePath: string): boolean {
   if (!filePath) return false;
   const normalized = normalizePath(filePath);
-  if (!isProjectFile(normalized)) return false;
+  if (
+    !isInsideDirectory(normalized, USER_PLUGIN_PATH) &&
+    !isInsideDirectory(normalized, DEFAUTL_PLUGIN_PATH)
+  ) {
+    return false;
+  }
   if (CACHE_PURGE_EXCLUDE.has(normalized)) return false;
   if (normalized.includes(`${path.sep}node_modules${path.sep}`)) return false;
   if (!/\.(ts|js|cjs|mjs|cts|mts)$/.test(normalized)) return false;
@@ -115,6 +120,7 @@ function purgeModuleCache(modulePaths: Iterable<string>): void {
   const idsToDelete = new Set<string>();
 
   for (const filePath of modulePaths) {
+    const normalized = normalizePath(filePath);
     try {
       const resolved = require.resolve(filePath);
       if (!shouldPurgeCache(resolved)) continue;
@@ -126,7 +132,10 @@ function purgeModuleCache(modulePaths: Iterable<string>): void {
         }
       }
     } catch {
-      // ignore unresolved files during cleanup
+      // Deleted files may fail require.resolve; drop their exact cache key.
+      if (shouldPurgeCache(normalized)) {
+        idsToDelete.add(normalized);
+      }
     }
   }
 
@@ -151,14 +160,25 @@ function dynamicRequireWithDeps(filePath: string) {
   }
 }
 
-async function setPlugins(basePath: string) {
+function setPlugins(basePath: string): void {
   const files = fs
     .readdirSync(basePath)
     .filter((file) => file.endsWith(".ts"));
 
-  const aliasEntries = Array.from(getCachedAliasMap().entries());
+  // Bucket aliases by the first token of `final`: any alias matching
+  // `final === cmd || final.startsWith(cmd + " ")` has the same first token as `cmd`.
+  const aliasesByFirstWord = new Map<string, Array<[string, string]>>();
+  for (const [original, final] of getCachedAliasMap()) {
+    const firstWord = final.split(/\s+/)[0] || "";
+    let bucket = aliasesByFirstWord.get(firstWord);
+    if (!bucket) {
+      bucket = [];
+      aliasesByFirstWord.set(firstWord, bucket);
+    }
+    bucket.push([original, final]);
+  }
 
-  for await (const file of files) {
+  for (const file of files) {
     const pluginPath = path.resolve(basePath, file);
     const mod = dynamicRequireWithDeps(pluginPath);
     if (!mod) continue;
@@ -175,16 +195,17 @@ async function setPlugins(basePath: string) {
       for (const cmd of cmds) {
         plugins.set(cmd, { plugin });
 
-        const relatedAliases = aliasEntries.filter(
-          ([, final]) => final === cmd || final.startsWith(cmd + " ")
-        );
+        const bucket = aliasesByFirstWord.get(cmd.split(/\s+/)[0] || "");
+        if (!bucket) continue;
 
-        for (const [original, final] of relatedAliases) {
-          plugins.set(original, {
-            plugin,
-            original: cmd,
-            aliasFinal: final,
-          });
+        for (const [original, final] of bucket) {
+          if (final === cmd || final.startsWith(cmd + " ")) {
+            plugins.set(original, {
+              plugin,
+              original: cmd,
+              aliasFinal: final,
+            });
+          }
         }
       }
     }
@@ -207,39 +228,11 @@ function getCommandFromMessage(
   msg: Api.Message | string,
   diyPrefixes?: string[]
 ): string | null {
-  let pfs = getPrefixes();
-  if (diyPrefixes && diyPrefixes.length > 0) {
-    pfs = diyPrefixes;
-  }
-  const text = typeof msg === "string" ? msg : msg.message;
+  const pfs = diyPrefixes && diyPrefixes.length > 0 ? diyPrefixes : getPrefixes();
+  const text = typeof msg === "string" ? msg : msg?.message;
+  if (typeof text !== "string") return null;
 
-  const matched = pfs.find((p) => text.startsWith(p));
-  if (!matched) return null;
-
-  const rest = text.slice(matched.length).trim();
-  if (!rest) return null;
-
-  const parts = rest.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return null;
-
-  const aliasMap = getCachedAliasMap();
-  let aliasCandidate: string | null = null;
-  for (let i = parts.length; i >= 1; i--) {
-    const candidate = parts.slice(0, i).join(" ");
-    if (aliasMap.get(candidate)) {
-      aliasCandidate = candidate;
-      break;
-    }
-  }
-
-  if (aliasCandidate) {
-    return aliasCandidate;
-  }
-
-  const cmd = parts[0];
-  if (/^[a-z0-9_]+$/i.test(cmd)) return cmd;
-
-  return null;
+  return parseCommandText(text, pfs, getCachedAliasMap());
 }
 
 async function dealCommandPluginWithMessage(param: {
@@ -502,8 +495,8 @@ async function unloadPluginsForRuntime(runtime: TeleBoxRuntime) {
 async function loadPluginsForRuntime(runtime: TeleBoxRuntime) {
   pluginLoadDepth++;
   try {
-    await setPlugins(USER_PLUGIN_PATH);
-    await setPlugins(DEFAUTL_PLUGIN_PATH);
+    setPlugins(USER_PLUGIN_PATH);
+    setPlugins(DEFAUTL_PLUGIN_PATH);
   } finally {
     pluginLoadDepth--;
   }
@@ -591,4 +584,5 @@ export {
   dealCommandPluginWithMessage,
   getCommandFromMessage,
   getPluginPanelAdapters,
+  shouldPurgeCache,
 };
