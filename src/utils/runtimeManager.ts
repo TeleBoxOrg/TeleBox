@@ -79,6 +79,7 @@ import {
 import { withTimeout } from "./asyncHelpers";
 import { registerRuntimeAccess } from "./runtimeAccess";
 import { flushPendingStatusDeletes } from "./postReloadMessage";
+import { runStartupHooks } from "./startupHooks";
 import { persistSession, readFreshConfigSession } from "./apiConfig";
 import { isAuthKeyUnregisteredError, safeCheckAuthorization } from "./authGuards";
 
@@ -328,29 +329,9 @@ async function startFreshRuntime(): Promise<TeleBoxRuntime> {
     await resolvePendingSwitchNotification(runtime.client, "teleproto");
     void flushPendingStatusDeletes().catch((e) => console.warn("[RUNTIME] pending status deletes:", e));
     // Apply ✅ reactions queued by auto-update BEFORE the restart — now that the
-    // new runtime is fully online (equivalent to the manual-update summary).
-    void (async () => {
-      try {
-        const mod = require("../plugin/update") as {
-          flushPendingReactions?: () => Promise<void>;
-        };
-        await mod.flushPendingReactions?.();
-      } catch (e) {
-        console.warn("[RUNTIME] pending reactions:", e);
-      }
-    })();
-    // Resume autofix steps 4-5 (update plugins + summary) if a fix was in
-    // progress before the restart.
-    void (async () => {
-      try {
-        const mod = require("../plugin/update") as {
-          resumeAutofix?: () => Promise<void>;
-        };
-        await mod.resumeAutofix?.();
-      } catch (e) {
-        console.warn("[RUNTIME] resume autofix:", e);
-      }
-    })();
+    // new runtime is fully online (equivalent to the manual-update summary), and
+    // resume autofix steps 4-5 if a fix was in progress before the restart.
+    await runStartupHooks();
     runtime.state = "running";
     return runtime;
   } catch (error) {

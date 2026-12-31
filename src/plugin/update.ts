@@ -6,6 +6,7 @@ import { Api } from "teleproto";
 import { npm_install_project_dependencies } from "@utils/npm_install";
 import { getGlobalClient } from "@utils/runtimeManager";
 import { getErrorMessage } from "@utils/errors";
+import { registerStartupHook } from "@utils/startupHooks";
 import { readDisplayVersion } from "@utils/teleboxInfoHelper";
 import { executeExit, ensureStatusMessage } from "./reload";
 import { updateAllPlugins } from "./tpm";
@@ -892,5 +893,8 @@ class UpdatePlugin extends Plugin {
     }
   };
 }
+
+registerStartupHook("pending reactions", () => flushPendingReactions());
+registerStartupHook("resume autofix", () => resumeAutofix());
 
 export default new UpdatePlugin();
