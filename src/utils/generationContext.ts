@@ -48,17 +48,24 @@ type IntervalHandle = ReturnType<typeof setInterval>;
 
 const DEFAULT_DRAIN_TIMEOUT_MS = 15_000;
 
+interface FinalizationState {
+  lifecycleState: GenerationLifecycleState;
+  disposables: Set<DisposableEntry>;
+  tasks: Set<TaskEntry>;
+}
+
 // FinalizationRegistry 兜底：若 drain() 未被显式调用，GC 时自动尝试清理
 const FinalizationRegistryCtor = (globalThis as any).FinalizationRegistry;
 // held value must NOT be the same as target (Node 24+ throws: "target and holdings must not be same")
-// Use a lightweight holder object instead of `this`
-const finalizationRegistry = new FinalizationRegistryCtor((holder: { ctx: GenerationContext; gen: number }) => {
-  const ctx = holder.ctx;
-  if (ctx["lifecycleState"] !== "disposed") {
+// Held value only references state (shared Sets + lifecycleState), never `ctx` itself —
+// referencing `ctx` from the held value would keep the target alive forever and prevent GC.
+const finalizationRegistry = new FinalizationRegistryCtor((holder: { gen: number; state: FinalizationState }) => {
+  const state = holder.state;
+  if (state.lifecycleState !== "disposed") {
     console.warn(`[GEN ${holder.gen}] FinalizationRegistry triggered — generation was not properly disposed, cleaning up...`);
     // 同步清理：只能清理同步资源，异步资源无法 await
-    const disposables = ctx["disposables"] as Set<DisposableEntry>;
-    const tasks = ctx["tasks"] as Set<TaskEntry>;
+    const disposables = state.disposables;
+    const tasks = state.tasks;
     for (const entry of disposables) {
       try {
         const result = entry.dispose();
@@ -72,6 +79,7 @@ const finalizationRegistry = new FinalizationRegistryCtor((holder: { ctx: Genera
     }
     disposables.clear();
     tasks.clear();
+    state.lifecycleState = "disposed";
   }
 });
 
@@ -95,18 +103,31 @@ export class GenerationContext {
   private readonly disposables = new Set<DisposableEntry>();
   private readonly tasks = new Set<TaskEntry>();
   private readonly currentTaskStorage = new AsyncLocalStorage<TaskEntry>();
-  private lifecycleState: GenerationLifecycleState = "active";
+  private readonly frState: FinalizationState;
   private abortCause: unknown;
   // FinalizationRegistry unregister token (holder object passed as 3rd arg to register)
-  private readonly _frHolder: { ctx: GenerationContext; gen: number };
+  private readonly _frHolder: { gen: number; state: FinalizationState };
+
+  private get lifecycleState(): GenerationLifecycleState {
+    return this.frState.lifecycleState;
+  }
+
+  private set lifecycleState(value: GenerationLifecycleState) {
+    this.frState.lifecycleState = value;
+  }
 
   constructor(generation: number) {
     this.generation = generation;
     this.createdAt = Date.now();
+    this.frState = {
+      lifecycleState: "active",
+      disposables: this.disposables,
+      tasks: this.tasks,
+    };
     // 注册 FinalizationRegistry 兜底清理
-    // held value must NOT be the same as target (Node 24+ throws)
-    // Use a lightweight holder object with ctx reference and gen number
-    const holder = { ctx: this, gen: generation };
+    // held value must NOT be the same as target (Node 24+ throws) and must NOT
+    // reference `this` — it holds only state references so GC can collect ctx.
+    const holder = { gen: generation, state: this.frState };
     this._frHolder = holder;
     finalizationRegistry.register(this, holder, holder);
   }

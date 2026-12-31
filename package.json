@@ -31,14 +31,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@types/archiver": "^8.0.0",
-    "@types/better-sqlite3": "^9.6.0",
-    "@types/cron": "^2.4.3",
-    "@types/js-yaml": "^4.0.9",
-    "@types/lodash": "^4.17.28",
-    "@types/node": "^26.6.12",
-    "@types/opencc-js": "^1.4.2",
-    "@types/qrcode-terminal": "^0.12.2",
+    "@vitalets/google-translate-api": "^9.2.1",
     "archiver": "^8.0.0",
     "axios": "^1.22.0",
     "better-sqlite3": "^13.2.0",
@@ -65,7 +58,12 @@
     "typescript": "^7.0.2"
   },
   "devDependencies": {
-    "esbuild-register": "^3.6.0",
-    "tsx": "^4.23.15"
+    "@types/archiver": "^8.0.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/lodash": "^4.17.28",
+    "@types/node": "^26.6.12",
+    "@types/qrcode-terminal": "^0.12.2",
+    "esbuild-register": "^3.6.0"
   }
 }

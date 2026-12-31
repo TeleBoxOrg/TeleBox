@@ -87,10 +87,9 @@
     show($("#modal"));
   }
 
+  const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   function escape(s) {
-    const d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
+    return (s == null ? "" : String(s)).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
   }
 
   function hideSettingsSave() {
@@ -519,6 +518,7 @@
   let pluginsData = [];
   let helpCache = {};
   let modMapGlobal = {};
+  let pluginSearchCache = new WeakMap();
 
   async function loadPlugins() {
     try {
@@ -530,6 +530,7 @@
       pluginsData.forEach((p) => {
         p.description = tpmDescMap[p.name] || "";
       });
+      pluginSearchCache = new WeakMap();
       helpCache = helpData;
       // Build modMap for togglePlugin access
       const mods = helpCache.modules || [];
@@ -561,9 +562,18 @@
     // Filter
     if (kw) {
       items = items.filter((p) => {
-        return p.name.toLowerCase().includes(kw) ||
-               (p.description && p.description.toLowerCase().includes(kw)) ||
-               (p.commands || []).some((c) => c.toLowerCase().includes(kw));
+        let fields = pluginSearchCache.get(p);
+        if (!fields) {
+          fields = {
+            n: (p.name || "").toLowerCase(),
+            d: (p.description || "").toLowerCase(),
+            c: (p.commands || []).map((x) => x.toLowerCase()),
+          };
+          pluginSearchCache.set(p, fields);
+        }
+        return fields.n.includes(kw) ||
+               fields.d.includes(kw) ||
+               fields.c.some((x) => x.includes(kw));
       });
     }
 
@@ -606,7 +616,7 @@
   }
 
   async function loadHelptext(pluginName, cmd) {
-    const el = document.getElementById("helptext-" + escape(pluginName));
+    const el = document.getElementById("helptext-" + pluginName);
     if (!el) return;
     try {
       const detail = await get("/help/" + encodeURIComponent(cmd));

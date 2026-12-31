@@ -7,6 +7,7 @@
 const esbuild = require('esbuild');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripAndLinkHelpers } = require('./ts-compile-shared.cjs');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const PLUGIN_DIRS = [
@@ -15,6 +16,8 @@ const PLUGIN_DIRS = [
 ];
 const HELPERS_PATH = path.join(PROJECT_ROOT, 'scripts', 'cjs-helpers.js');
 const CACHE_DIR = path.join(PROJECT_ROOT, '.plugin-cache');
+const BATCH_OUT_DIR = path.join(CACHE_DIR, 'batch');
+const STRICT_DIRECTIVE = '"use strict";\n';
 
 // Read target from tsconfig.json
 let target = 'es2020';
@@ -27,89 +30,114 @@ try {
   // fall back to es2020
 }
 
-function stripHelpers(code) {
-  if (!code.startsWith('var __')) {
-    return code; // no helpers to strip
+// esbuild.build(format: 'cjs') emits a leading "use strict"; directive before
+// inline helpers, whereas transform() output starts directly at `var __...`.
+// Preserve that directive and apply identical helper linking to the body.
+function linkBuildHelpers(code) {
+  if (code.startsWith(STRICT_DIRECTIVE)) {
+    return STRICT_DIRECTIVE + stripAndLinkHelpers(code.slice(STRICT_DIRECTIVE.length), HELPERS_PATH);
   }
-  // Find the first 'var ' line that doesn't start with 'var __'
-  // This marks the end of the esbuild CJS helper block
-  const match = code.match(/^var [^_]/m);
-  if (match) {
-    return code.slice(match.index);
-  }
-  return code;
+  return stripAndLinkHelpers(code, HELPERS_PATH);
 }
 
-function precompileFile(tsPath, relPath) {
-  const source = fs.readFileSync(tsPath, 'utf8');
-  const ext = path.extname(tsPath);
-  const result = esbuild.transformSync(source, {
-    loader: ext === '.tsx' ? 'tsx' : 'ts',
-    target: target,
-    format: 'cjs',
-    sourcemap: false,
-    sourcefile: tsPath,
-  });
-
-  // Strip the inline CJS helpers (only if present)
-  let code = result.code;
-  let helpersWereStripped = code.startsWith('var __');
-  if (helpersWereStripped) {
-    code = stripHelpers(code);
-    // Prepend require for shared helpers
-    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField, __typeError, __accessCheck, __privateGet, __privateAdd, __privateSet, __privateMethod } = require(${JSON.stringify(HELPERS_PATH)});\n`;
-    code = helpersRequire + code;
+function writeAtomic(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
+    throw err;
   }
-
-  // Write to cache
-  const cachePath = path.join(CACHE_DIR, relPath.replace(/\.ts$/, '.js'));
-  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-  fs.writeFileSync(cachePath, code, 'utf8');
-
-  return cachePath;
 }
 
-function main() {
-  console.log('[precompile] Starting plugin precompilation...');
-  console.log('[precompile] Cache dir:', CACHE_DIR);
-
-  // Clean cache dir
-  if (fs.existsSync(CACHE_DIR)) {
-    fs.rmSync(CACHE_DIR, { recursive: true });
+async function main() {
+  // Clean only precompiled plugin outputs; preserve the runtime transform cache.
+  for (const staleDir of [path.join(CACHE_DIR, 'plugins'), path.join(CACHE_DIR, 'src', 'plugin')]) {
+    fs.rmSync(staleDir, { recursive: true, force: true });
   }
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 
-  // Copy shared helpers to cache dir
   const helpersSrc = path.join(PROJECT_ROOT, 'scripts', 'cjs-helpers.js');
   const helpersDst = path.join(CACHE_DIR, 'cjs-helpers.js');
   fs.copyFileSync(helpersSrc, helpersDst);
-  console.log('[precompile] Copied shared helpers to cache');
 
-  let totalFiles = 0;
-  let totalSize = 0;
-
+  const tasks = [];
   for (const dir of PLUGIN_DIRS) {
     if (!fs.existsSync(dir)) continue;
-    const files = fs.readdirSync(dir).filter(f => f.endsWith('.ts'));
-    console.log(`[precompile] Found ${files.length} .ts files in ${path.relative(PROJECT_ROOT, dir)}`);
-
-    for (const file of files) {
+    for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.ts'))) {
       const tsPath = path.join(dir, file);
-      const relPath = path.relative(PROJECT_ROOT, tsPath);
-      try {
-        const cachePath = precompileFile(tsPath, relPath);
-        const size = fs.statSync(cachePath).size;
-        totalFiles++;
-        totalSize += size;
-        console.log(`  ✓ ${relPath} → ${(size/1024).toFixed(1)} KB`);
-      } catch (err) {
-        console.error(`  ✗ ${relPath}: ${err.message}`);
+      tasks.push({ tsPath, relPath: path.relative(PROJECT_ROOT, tsPath) });
+    }
+  }
+  tasks.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+
+  if (tasks.length === 0) {
+    console.log('[precompile] Done! 0 files, 0.00 MB total');
+    return;
+  }
+
+  const entryPoints = {};
+  const targetByOutput = new Map();
+  for (const task of tasks) {
+    const key = task.relPath.replace(/\.ts$/, '').split(path.sep).join('/');
+    entryPoints[key] = task.tsPath;
+    task.cachePath = path.join(CACHE_DIR, task.relPath.replace(/\.ts$/, '.js'));
+    targetByOutput.set(path.resolve(BATCH_OUT_DIR, `${key}.js`), task);
+  }
+
+  let result;
+  try {
+    result = await esbuild.build({
+      entryPoints,
+      bundle: false,
+      format: 'cjs',
+      platform: 'node',
+      target,
+      outdir: BATCH_OUT_DIR,
+      outExtension: { '.js': '.js' },
+      sourcemap: false,
+      write: false,
+    });
+  } catch (err) {
+    if (Array.isArray(err.errors)) {
+      for (const e of err.errors) {
+        const file = e.location && e.location.file ? `${e.location.file}: ` : '';
+        console.error(`  ✗ ${file}${e.text}`);
       }
+    }
+    throw err;
+  }
+
+  if (result.outputFiles.length !== tasks.length) {
+    throw new Error(`Expected ${tasks.length} precompile outputs, got ${result.outputFiles.length}`);
+  }
+
+  let totalSize = 0;
+  const seen = new Set();
+  for (const out of result.outputFiles) {
+    const task = targetByOutput.get(path.resolve(out.path));
+    if (!task || seen.has(task.cachePath)) {
+      throw new Error(`Unexpected precompile output path: ${out.path}`);
+    }
+    seen.add(task.cachePath);
+    try {
+      const code = linkBuildHelpers(out.text);
+      writeAtomic(task.cachePath, code);
+      totalSize += Buffer.byteLength(code, 'utf8');
+    } catch (err) {
+      console.error(`  ✗ ${task.relPath}: ${err.message}`);
+      throw err;
     }
   }
 
-  console.log(`\n[precompile] Done! ${totalFiles} files, ${(totalSize/1024/1024).toFixed(2)} MB total`);
-  console.log('[precompile] Cache ready at:', CACHE_DIR);
+  console.log(`[precompile] Done! ${seen.size} files, ${(totalSize / 1024 / 1024).toFixed(2)} MB total`);
 }
 
-main();
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`[precompile] Fatal error: ${err.message}`);
+    process.exitCode = 1;
+  });
+}
