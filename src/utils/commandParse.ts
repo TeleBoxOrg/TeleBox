@@ -25,11 +25,20 @@ function getMaxAliasWords(aliasMap: Map<string, string>): number {
 export function parseCommandText(
   text: string,
   prefixes: string[],
-  aliasMap: Map<string, string>,
-  maxAliasWords?: number
+  getAliasMap: () => Map<string, string>
 ): string | null {
-  const matched = prefixes.find((p) => text.startsWith(p));
-  if (!matched) return null;
+  if (!text) return null;
+
+  let found = false;
+  let matched = "";
+  for (let i = 0; i < prefixes.length; i++) {
+    if (text.startsWith(prefixes[i])) {
+      matched = prefixes[i];
+      found = true;
+      break;
+    }
+  }
+  if (!found || !matched) return null;
 
   const rest = text.slice(matched.length).trim();
   if (!rest) return null;
@@ -37,9 +46,8 @@ export function parseCommandText(
   const parts = rest.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return null;
 
-  const cap =
-    maxAliasWords !== undefined ? maxAliasWords : getMaxAliasWords(aliasMap);
-  const limit = Math.min(parts.length, cap);
+  const aliasMap = getAliasMap();
+  const limit = Math.min(parts.length, getMaxAliasWords(aliasMap));
   for (let i = limit; i >= 1; i--) {
     const candidate = parts.slice(0, i).join(" ");
     if (aliasMap.get(candidate)) {

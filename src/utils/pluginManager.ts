@@ -224,6 +224,8 @@ function listCommands(): string[] {
   return Array.from(plugins.keys()).sort((a, b) => a.localeCompare(b));
 }
 
+const getCachedAlias = () => getCachedAliasMap();
+
 function getCommandFromMessage(
   msg: Api.Message | string,
   diyPrefixes?: string[]
@@ -232,7 +234,7 @@ function getCommandFromMessage(
   const text = typeof msg === "string" ? msg : msg?.message;
   if (typeof text !== "string") return null;
 
-  return parseCommandText(text, pfs, getCachedAliasMap());
+  return parseCommandText(text, pfs, getCachedAlias);
 }
 
 async function dealCommandPluginWithMessage(param: {

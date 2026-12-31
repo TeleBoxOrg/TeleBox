@@ -26,19 +26,19 @@ test('parseCommandText matches getCommandFromMessage contract matrix', () => {
   assert.equal(typeof parseCommandText, 'function');
 
   const empty = new Map();
-  assert.equal(parseCommandText(' .help', ['.'], empty), null, 'leading space does not match');
-  assert.equal(parseCommandText('.', ['.'], empty), null, 'bare prefix returns null');
-  assert.equal(parseCommandText('.   ', ['.'], empty), null, 'prefix + spaces returns null');
-  assert.equal(parseCommandText('hello', ['.'], empty), null);
-  assert.equal(parseCommandText('.help me', [], empty), null);
+  assert.equal(parseCommandText(' .help', ['.'], () => empty), null, 'leading space does not match');
+  assert.equal(parseCommandText('.', ['.'], () => empty), null, 'bare prefix returns null');
+  assert.equal(parseCommandText('.   ', ['.'], () => empty), null, 'prefix + spaces returns null');
+  assert.equal(parseCommandText('hello', ['.'], () => empty), null);
+  assert.equal(parseCommandText('.help me', [], () => empty), null);
 
   // Prefix order preserved (.find semantics): '.' shadows '..'
-  assert.equal(parseCommandText('..foo', ['.', '..'], empty), null);
-  assert.equal(parseCommandText('..foo', ['..', '.'], empty), 'foo');
+  assert.equal(parseCommandText('..foo', ['.', '..'], () => empty), null);
+  assert.equal(parseCommandText('..foo', ['..', '.'], () => empty), 'foo');
 
-  assert.equal(parseCommandText('.中文 cmd', ['.'], empty), null, 'non-ascii cmd rejected');
-  assert.equal(parseCommandText('.cmd_name1 a b', ['.'], empty), 'cmd_name1');
-  assert.equal(parseCommandText('.\tcmd_name1\nb', ['.'], empty), 'cmd_name1');
+  assert.equal(parseCommandText('.中文 cmd', ['.'], () => empty), null, 'non-ascii cmd rejected');
+  assert.equal(parseCommandText('.cmd_name1 a b', ['.'], () => empty), 'cmd_name1');
+  assert.equal(parseCommandText('.\tcmd_name1\nb', ['.'], () => empty), 'cmd_name1');
 
   const aliases = new Map([
     ['alias', 'target_a'],
@@ -47,18 +47,45 @@ test('parseCommandText matches getCommandFromMessage contract matrix', () => {
     ['h', 'help'],
     ['falsy', ''],
   ]);
-  assert.equal(parseCommandText('.alias', ['.'], aliases), 'alias');
-  assert.equal(parseCommandText('.alias other', ['.'], aliases), 'alias');
-  assert.equal(parseCommandText('.alias word', ['.'], aliases), 'alias word');
-  assert.equal(parseCommandText('.alias word extra', ['.'], aliases), 'alias word', '2-word alias shadows 1-word on longer message');
-  assert.equal(parseCommandText('.alias word three more', ['.'], aliases), 'alias word three');
-  assert.equal(parseCommandText('.h', ['.'], aliases), 'h');
-  assert.equal(parseCommandText('.falsy', ['.'], aliases), 'falsy', 'falsy alias value falls back to plain cmd');
+  assert.equal(parseCommandText('.alias', ['.'], () => aliases), 'alias');
+  assert.equal(parseCommandText('.alias other', ['.'], () => aliases), 'alias');
+  assert.equal(parseCommandText('.alias word', ['.'], () => aliases), 'alias word');
+  assert.equal(parseCommandText('.alias word extra', ['.'], () => aliases), 'alias word', '2-word alias shadows 1-word on longer message');
+  assert.equal(parseCommandText('.alias word three more', ['.'], () => aliases), 'alias word three');
+  assert.equal(parseCommandText('.h', ['.'], () => aliases), 'h');
+  assert.equal(parseCommandText('.falsy', ['.'], () => aliases), 'falsy', 'falsy alias value falls back to plain cmd');
 
   // Whitespace-only alias key (0 words) never matches a candidate
-  assert.equal(parseCommandText('.foo', ['.'], new Map([['   ', 'bar']])), 'foo');
-  assert.equal(parseCommandText('.foo', ['.'], new Map()), 'foo');
-  assert.equal(parseCommandText('.中文', ['.'], new Map()), null);
+  assert.equal(parseCommandText('.foo', ['.'], () => new Map([['   ', 'bar']])), 'foo');
+  assert.equal(parseCommandText('.foo', ['.'], () => new Map()), 'foo');
+  assert.equal(parseCommandText('.中文', ['.'], () => new Map()), null);
+});
+
+test('parseCommandText invokes getAliasMap lazily and preserves empty-prefix semantics', () => {
+  const { parseCommandText } = requireParser();
+  let getterCalls = 0;
+  const throwingGetter = () => {
+    getterCalls++;
+    throw new Error('getAliasMap must not be called for plain chat');
+  };
+
+  assert.equal(parseCommandText('hello world', ['.', '。'], throwingGetter), null);
+  assert.equal(parseCommandText('', ['.', ''], throwingGetter), null);
+  assert.equal(parseCommandText('.', ['.'], throwingGetter), null);
+  assert.equal(parseCommandText('.   ', ['.'], throwingGetter), null);
+  assert.equal(parseCommandText('.help', [], throwingGetter), null);
+  assert.equal(parseCommandText('foo', [''], throwingGetter), null);
+  assert.equal(getterCalls, 0, 'getAliasMap never invoked when text/prefix/rest guards reject');
+
+  const aliases = new Map([['h', 'help']]);
+  assert.equal(
+    parseCommandText('.h extra', ['.'], () => { getterCalls++; return aliases; }),
+    'h'
+  );
+  assert.equal(getterCalls, 1, 'getAliasMap called exactly once for a candidate command');
+
+  // Empty-string prefix matches first but is falsy -> null (baseline .find semantics).
+  assert.equal(parseCommandText('.foo', ['', '.'], () => new Map()), null);
 });
 
 test('computeMaxAliasWords and alias lookup cap bound aliasMap.get calls', () => {
@@ -84,18 +111,18 @@ test('computeMaxAliasWords and alias lookup cap bound aliasMap.get calls', () =>
   const map = new CountingMap([[target, 'target']]);
   const text = '.' + words.join(' ');
 
-  assert.equal(parseCommandText(text, ['.'], map), target);
+  assert.equal(parseCommandText(text, ['.'], () => map), target);
   assert.ok(
     map.getCalls <= 3,
     `expected at most maxAliasWords (3) .get calls on 200-word text, got ${map.getCalls}`
   );
 
   const noAliasMap = new CountingMap();
-  assert.equal(parseCommandText(text, ['.'], noAliasMap), 'word0');
+  assert.equal(parseCommandText(text, ['.'], () => noAliasMap), 'word0');
   assert.equal(noAliasMap.getCalls, 0, 'maxAliasWords=0 skips alias loop entirely');
 
   // WeakMap cache: repeated calls on the same Map instance keep result stable
-  assert.equal(parseCommandText(text, ['.'], map), target);
+  assert.equal(parseCommandText(text, ['.'], () => map), target);
   assert.ok(map.getCalls <= 6);
 });
 
@@ -373,4 +400,63 @@ test('multi-word cmdHandlers, alias bucketing and user/default override order ma
     sharedEntry: { pluginName: 'builtin' },
     sharedAlias: { original: 'shared', aliasFinal: 'shared sub', pluginName: 'builtin' },
   });
+});
+
+test('plain non-prefix chat never touches alias.db stat and returns null', (t) => {
+  const tmpDir = makeTmpDir(t, 'pm-plain-alias-');
+  fs.mkdirSync(path.join(tmpDir, 'plugins'), { recursive: true });
+  fs.mkdirSync(path.join(tmpDir, 'src', 'plugin'), { recursive: true });
+  writeMinimalTsconfig(tmpDir);
+
+  const script = `
+  const path = require('node:path');
+  const fs = require('node:fs');
+  const { AliasDB } = require(${JSON.stringify(path.join(REPO_ROOT, 'src', 'utils', 'aliasDB.ts'))});
+  const dbPath = path.join(process.cwd(), 'assets', 'alias', 'alias.db');
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = new AliasDB(dbPath);
+  db.set('h', 'help');
+  db.close();
+
+  const pm = require(${JSON.stringify(path.join(REPO_ROOT, 'src', 'utils', 'pluginManager.ts'))});
+  pm.setPrefixes(['.', '。', '$']);
+
+  let statSyncCalls = 0;
+  let promiseStatCalls = 0;
+  const mentionsAliasDb = (p) => {
+    if (typeof p === 'string') return p.includes('alias.db');
+    if (p && typeof p.toString === 'function') return p.toString().includes('alias.db');
+    return false;
+  };
+  const origStatSync = fs.statSync;
+  const fsp = fs.promises;
+  const origStat = fsp.stat;
+  fs.statSync = function (p, ...rest) {
+    if (mentionsAliasDb(p)) statSyncCalls++;
+    return origStatSync.call(this, p, ...rest);
+  };
+  fsp.stat = function (p, ...rest) {
+    if (mentionsAliasDb(p)) promiseStatCalls++;
+    return origStat.call(this, p, ...rest);
+  };
+
+  try {
+    const plain = ['hello world', '晚上好', '今天天气不错适合出门散步', 'hello world this is plain chat', '哈哈哈'];
+    let nonNull = 0;
+    for (let i = 0; i < 5000; i++) {
+      if (pm.getCommandFromMessage(plain[i % plain.length] + ' ' + i) !== null) nonNull++;
+    }
+    const sample = pm.getCommandFromMessage('hello world');
+    process.stdout.write(JSON.stringify({ statSyncCalls, promiseStatCalls, sample, nonNull }));
+  } finally {
+    fs.statSync = origStatSync;
+    fsp.stat = origStat;
+  }
+  `;
+
+  const out = runChildProbe(tmpDir, script);
+  assert.equal(out.sample, null);
+  assert.equal(out.nonNull, 0);
+  assert.equal(out.statSyncCalls, 0, 'plain chat must not statSync alias.db');
+  assert.equal(out.promiseStatCalls, 0, 'plain chat must not call fs.promises.stat on alias.db');
 });
