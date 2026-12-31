@@ -98,13 +98,19 @@ function sendText(
 
 async function readBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    if (Buffer.concat(chunks).length > 2_000_000) {
-      throw new Error("request body too large");
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > 2_000_000) {
+      const err = new Error("request body too large") as Error & { status?: number };
+      err.status = 413;
+      req.resume();
+      throw err;
     }
+    chunks.push(buf);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
 async function parseJsonBody(
@@ -563,7 +569,7 @@ function serveStatic(
   const buf = fs.readFileSync(filePath);
   res.writeHead(200, {
     "Content-Type": type,
-    "Cache-Control": ext === ".html" ? "no-store" : "public, max-age=300",
+    "Cache-Control": ext === ".html" ? "no-store" : ext === ".woff2" ? "public, max-age=86400" : "public, max-age=300",
   });
   res.end(buf);
 }
@@ -741,9 +747,19 @@ export async function stopHttpServer(): Promise<void> {
   runningMeta = null;
   if (!s) return;
   await new Promise<void>((resolve) => {
-    s.close(() => resolve());
-    // Force close hang connections shortly
-    setTimeout(() => resolve(), 2000).unref?.();
+    let resolved = false;
+    const done = () => {
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try { s.closeAllConnections?.(); } catch {}
+      done();
+    }, 1500);
+    s.close(() => done());
+    s.closeIdleConnections?.();
   });
   logger.info("[panel-http] stopped");
 }
