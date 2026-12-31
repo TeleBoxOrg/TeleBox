@@ -690,6 +690,10 @@ function findSeedConfig(preferVersion?: "teleproto" | "mtcute"): Record<string, 
     path.join("/root/telebox/config.json"),
     path.join("/root/telebox-next/config.json"),
   );
+  const cwdParent = path.dirname(process.cwd());
+  for (const name of ["telebox", "telebox-next", "telebox-classic", "telebox_mtcute"]) {
+    candidates.push(path.join(cwdParent, name, "config.json"));
+  }
 
   const seen = new Set<string>();
   for (const file of candidates) {
