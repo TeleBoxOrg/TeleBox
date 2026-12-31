@@ -488,7 +488,8 @@ async function routeApi(
     const cfg = await updatePanelConfig(
       body as Parameters<typeof updatePanelConfig>[0],
     );
-    const { applyPanelRuntimeFromConfig } = require("./controller");
+    const { applyPanelRuntimeFromConfig } =
+      require("./panelRuntime") as typeof import("./panelRuntime");
     await applyPanelRuntimeFromConfig();
     const { isTunnelRunning, getTunnelUrl } = require("./cloudflareTunnel");
     return {
