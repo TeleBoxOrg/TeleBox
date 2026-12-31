@@ -1,137 +1,40 @@
 import { Plugin, isValidPlugin } from "@utils/pluginBase";
-import {
-  createDirectoryInTemp,
-  createDirectoryInAssets,
-} from "@utils/pathHelpers";
+import { createDirectoryInTemp } from "@utils/pathHelpers";
 import path from "path";
 import fs from "fs";
 import axios from "axios";
 import { Api } from "teleproto";
 import { safeGetReplyMessage } from "@utils/safeGetMessages";
-import { openStore, type Store } from "@utils/lowdbStore";
 import { getPrefixes } from "@utils/pluginManager";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
 import { codeTag, htmlEscape } from "@utils/htmlEscape";
-import { createHash } from "crypto";
 import {
   sendOrEditMessage,
   reloadAndFinalize,
 } from "@utils/postReloadMessage";
+import {
+  clearCustomSourceConfig,
+  getCustomSourceConfig,
+  setCustomSourceConfig,
+} from "@utils/tpm/sourceConfig";
+import {
+  convertGithubToRawPluginUrl,
+  normalizeGithubUrl,
+} from "@utils/tpm/urls";
+import {
+  fetchWithRetry as fetchWithRetryCore,
+  getMergedRemotePluginsIndex,
+} from "@utils/tpm/remoteIndex";
+import {
+  getDatabase,
+  hashPluginContent,
+  isLocallyModifiedPlugin,
+  rebuildPluginDb as rebuildPluginDbCore,
+} from "@utils/tpm/localDb";
 
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];
 const MAX_MESSAGE_LENGTH = 4000;
-const PLUGINS_INDEX_URL =
-  "https://raw.githubusercontent.com/TeleBoxOrg/TeleBox-Plugins/main/plugins.json";
-const CUSTOM_SOURCE_CONFIG_PATH = path.join(
-  createDirectoryInAssets("tpm"),
-  "source.json"
-);
-const REQUEST_TIMEOUT_MS = 20000;
-const MAX_RETRIES = 4;
-const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
-const DEFAULT_HEADERS = {
-  "User-Agent": "TeleBox-TPM/1.0",
-  Accept: "application/json, text/plain, */*",
-};
-
-interface PluginRecord {
-  url: string;
-  desc?: string;
-  _updatedAt: number;
-  /** sha256 of content last written by TPM install/update; used to detect local edits */
-  _contentHash?: string;
-}
-
-type Database = Record<string, PluginRecord>;
-type RemotePluginInfo = { url: string; desc?: string };
-type RemotePluginsIndex = Record<string, RemotePluginInfo>;
-
-interface CustomSourceConfig {
-  url: string;
-}
-
-function getCustomSourceConfigPath(): string {
-  try {
-    return path.join(createDirectoryInAssets("tpm"), "source.json");
-  } catch {
-    return CUSTOM_SOURCE_CONFIG_PATH;
-  }
-}
-
-async function getCustomSourceConfig(): Promise<CustomSourceConfig | null> {
-  try {
-    const cfgPath = getCustomSourceConfigPath();
-    if (!fs.existsSync(cfgPath)) return null;
-    const raw = fs.readFileSync(cfgPath, "utf-8");
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-async function setCustomSourceConfig(url: string): Promise<void> {
-  const cfgPath = getCustomSourceConfigPath();
-  fs.writeFileSync(cfgPath, JSON.stringify({ url }, null, 2));
-}
-
-async function clearCustomSourceConfig(): Promise<void> {
-  const cfgPath = getCustomSourceConfigPath();
-  if (fs.existsSync(cfgPath)) {
-    fs.unlinkSync(cfgPath);
-  }
-}
-
-function convertGithubToRawPluginUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname === "github.com") {
-      const parts = parsed.pathname.split("/").filter(Boolean);
-      if (parts.length >= 2) {
-        const [owner, repo, ...rest] = parts;
-        // If URL points to a branch other than main, use it; else default to main
-        const branch = rest.length >= 1 && rest[0] !== "blob" && rest[0] !== "tree" ? rest[0] : "main";
-        return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/plugins.json`;
-      }
-    }
-    return url;
-  } catch {
-    return url;
-  }
-}
-
-/** Fetch official + custom source index (custom overrides official). */
-async function getMergedRemotePluginsIndex(): Promise<RemotePluginsIndex> {
-  const merged: RemotePluginsIndex = {};
-  
-  // Fetch official index first
-  try {
-    const officialRes = await fetchWithRetry<RemotePluginsIndex>(PLUGINS_INDEX_URL);
-    if (officialRes.status === 200 && officialRes.data && typeof officialRes.data === "object") {
-      Object.assign(merged, officialRes.data);
-    }
-  } catch (error: unknown) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    console.log(`[TPM] 获取官方插件源失败: ${errMsg}`);
-  }
-  
-  // Merge custom source entries (override official)
-  const customSource = await getCustomSourceConfig();
-  if (customSource) {
-    const rawUrl = convertGithubToRawPluginUrl(customSource.url);
-    try {
-      const customRes = await fetchWithRetry<RemotePluginsIndex>(rawUrl);
-      if (customRes.status === 200 && customRes.data && typeof customRes.data === "object") {
-        Object.assign(merged, customRes.data);
-      }
-    } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      console.log(`[TPM] 自定义插件源获取失败: ${errMsg}`);
-    }
-  }
-  
-  return merged;
-}
 
 const PLUGIN_PATH = path.join(process.cwd(), "plugins");
 
@@ -157,29 +60,6 @@ class EntityManager {
   
   hasReachedLimit(): boolean {
     return this.count >= this.LIMIT;
-  }
-}
-
-function hashPluginContent(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex");
-}
-
-function isLocallyModifiedPlugin(
-  filePath: string,
-  currentContent: string,
-  record: PluginRecord,
-): boolean {
-  const localHash = hashPluginContent(currentContent);
-  if (record._contentHash) {
-    return localHash !== record._contentHash;
-  }
-  // Legacy records without hash: treat mtime newer than last TPM write as local edit
-  try {
-    const mtimeMs = fs.statSync(filePath).mtimeMs;
-    const updatedAt = record._updatedAt || 0;
-    return mtimeMs > updatedAt + 2000;
-  } catch {
-    return false;
   }
 }
 
@@ -308,77 +188,10 @@ async function sendLongMessage(
 }
 
 
-/** Local plugin .ts basenames under plugins/ (exclude backups / types). */
-function listLocalPluginNames(): string[] {
-  try {
-    if (!fs.existsSync(PLUGIN_PATH)) return [];
-    return fs
-      .readdirSync(PLUGIN_PATH)
-      .filter(
-        (f) =>
-          f.endsWith(".ts") &&
-          !f.includes("backup") &&
-          !f.endsWith(".d.ts") &&
-          !f.startsWith("_"),
-      )
-      .map((f) => f.replace(/\.ts$/, ""));
-  } catch (err: unknown) {
-    console.error("[TPM] 读取本地插件目录失败:", err);
-    return [];
-  }
-}
-
-/**
- * Always rebuild the installed-plugin DB from disk + remote catalog.
- * Scans plugins/*.ts, fetches remote plugins.json, and writes a fresh
- * record set so tpm ls / update always reflect reality.
- */
-async function rebuildPluginDb(db: Awaited<ReturnType<typeof getDatabase>>): Promise<number> {
-  const localNames = listLocalPluginNames();
-  let catalog: RemotePluginsIndex = {};
-  try {
-    catalog = await getMergedRemotePluginsIndex();
-  } catch (error: unknown) {
-    console.error("[TPM] 获取远程插件目录失败，重建使用旧记录:", error);
-    // keep existing data on network failure
-    return 0;
-  }
-
-  let written = 0;
-  const now = Date.now();
-  const oldData = JSON.parse(JSON.stringify(db.data));
-  db.data = {};
-
-  for (const name of localNames) {
-    const entry = catalog[name];
-    if (entry?.url) {
-      db.data[name] = {
-        url: entry.url,
-        desc: entry.desc || oldData[name]?.desc || "暂无描述",
-        _updatedAt: oldData[name]?._updatedAt || now,
-        ...(oldData[name]?._contentHash
-          ? { _contentHash: oldData[name]._contentHash }
-          : {}),
-      };
-    } else if (oldData[name]) {
-      // local plugin has no remote match — keep old record
-      db.data[name] = { ...oldData[name] };
-      console.log(`[TPM] 本地插件 ${name} 无远程记录，保留旧记录`);
-    } else {
-      console.log(`[TPM] 本地插件 ${name} 无远程记录且无旧记录，跳过`);
-    }
-    written++;
-  }
-
-  await db.write();
-  console.log(`[TPM] 插件数据库已重建: ${Object.keys(db.data).length} 条记录 (${localNames.length} 个本地文件)`);
-  return Object.keys(db.data).length;
-}
-
-async function getDatabase() {
-  const filePath = path.join(createDirectoryInAssets("tpm"), "plugins.json");
-  const db = await openStore<Database>(filePath, {});
-  return db;
+function rebuildPluginDb(
+  db: Awaited<ReturnType<typeof getDatabase>>,
+): Promise<number> {
+  return rebuildPluginDbCore(db, { mode: "cli" });
 }
 
 async function getMediaFileName(msg: any): Promise<string> {
@@ -390,49 +203,6 @@ async function getMediaFileName(msg: any): Promise<string> {
   return attributes[0].fileName;
 }
 
-function normalizeGithubUrl(input: string): string {
-  try {
-    const parsed = new URL(input);
-    if (parsed.hostname === "github.com") {
-      const parts = parsed.pathname.split("/").filter(Boolean);
-      if (parts.length >= 5 && parts[2] === "blob") {
-        const [owner, repo, , branch, ...rest] = parts;
-        return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest.join("/")}`;
-      }
-      return input;
-    }
-    if (parsed.hostname === "raw.githubusercontent.com") {
-      parsed.search = "";
-      return parsed.toString();
-    }
-    return input;
-  } catch {
-    return input;
-  }
-}
-
-function getRetryDelayMs(error: unknown, attempt: number): number {
-  if (axios.isAxiosError(error)) {
-    const status = error.response?.status;
-    if (status === 429) {
-      const retryAfter = error.response?.headers?.["retry-after"];
-      if (typeof retryAfter === "string") {
-        const seconds = Number.parseInt(retryAfter, 10);
-        if (!Number.isNaN(seconds)) {
-          return Math.max(0, seconds * 1000);
-        }
-        const date = Date.parse(retryAfter);
-        if (!Number.isNaN(date)) {
-          return Math.max(0, date - Date.now());
-        }
-      }
-    }
-  }
-  const base = 600 * Math.pow(2, attempt);
-  const jitter = Math.floor(Math.random() * 250);
-  return base + jitter;
-}
-
 async function lifecycleDelay(ms: number, label: string): Promise<void> {
   const lifecycle = tryGetCurrentGenerationContext();
   if (lifecycle) {
@@ -442,33 +212,11 @@ async function lifecycleDelay(ms: number, label: string): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchWithRetry<T>(
+function fetchWithRetry<T>(
   url: string,
-  options?: Parameters<typeof axios.get>[1]
-) {
-  let lastError: unknown;
-  const normalizedUrl = normalizeGithubUrl(url);
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      return await axios.get<T>(normalizedUrl, {
-        timeout: REQUEST_TIMEOUT_MS,
-        ...options,
-        headers: {
-          ...DEFAULT_HEADERS,
-          ...(options?.headers || {}),
-        },
-      });
-    } catch (error) {
-      lastError = error;
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-      if (!status || !RETRYABLE_STATUS.has(status) || attempt === MAX_RETRIES) {
-        throw error;
-      }
-      const delay = getRetryDelayMs(error, attempt);
-      await lifecycleDelay(delay, "tpm:fetch-retry");
-    }
-  }
-  throw lastError;
+  options?: Parameters<typeof axios.get>[1],
+): Promise<{ status: number; data: T }> {
+  return fetchWithRetryCore<T>(url, options, { mode: "cli" });
 }
 
 async function installRemotePlugin(plugin: string, msg: Api.Message) {
