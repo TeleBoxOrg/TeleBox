@@ -425,7 +425,7 @@ export class TelegramFormatter {
     const codeSpans: string[] = [];
     text = text.replace(/`([^`\n]+)`/g, (_m, inner) => {
       const idx = codeSpans.push(`<code>${inner}</code>`) - 1;
-      return `\u0000IC${idx}\u0000`;
+      return `\x00IC${idx}\x00`;
     });
 
     // 链接：[label](url)
@@ -481,7 +481,7 @@ export class TelegramFormatter {
     });
 
     // 还原 code span
-    text = text.replace(/\u0000IC(\d+)\u0000/g, (_m, idx) => codeSpans[Number(idx)] ?? "");
+    text = text.replace(/\x00IC(\d+)\x00/g, (_m, idx) => codeSpans[Number(idx)] ?? "");
 
     // 收敛过多空行（块级由外层控制，这里只做温和处理）
     text = text.replace(/\n{3,}/g, "\n\n");
@@ -499,7 +499,7 @@ export class TelegramFormatter {
     const codeSpans: string[] = [];
     text = text.replace(/`([^`\n]+)`/g, (_m, inner) => {
       const idx = codeSpans.push(`<code>${inner}</code>`) - 1;
-      return `\u0000IC${idx}\u0000`;
+      return `\x00IC${idx}\x00`;
     });
 
     text = text.replace(/\|\|([^\n]+?)\|\|/g, (_m, inner) => {
@@ -526,7 +526,7 @@ export class TelegramFormatter {
       return `${p1}<i>${this.parseInlineFromEscaped(inner)}</i>`;
     });
 
-    text = text.replace(/\u0000IC(\d+)\u0000/g, (_m, idx) => codeSpans[Number(idx)] ?? "");
+    text = text.replace(/\x00IC(\d+)\x00/g, (_m, idx) => codeSpans[Number(idx)] ?? "");
     return text;
   }
 
@@ -535,8 +535,8 @@ export class TelegramFormatter {
   // ---------------------------
 
   private static applyIndentTokenPerLine(text: string): string {
-    const INDENT_TOKEN_PREFIX = "\u0000IND";
-    const INDENT_TOKEN_SUFFIX = "\u0000";
+    const INDENT_TOKEN_PREFIX = "\x00IND";
+    const INDENT_TOKEN_SUFFIX = "\x00";
     return (text || "")
       .split("\n")
       .map((line) => {
@@ -549,8 +549,8 @@ export class TelegramFormatter {
   }
 
   private static expandIndentTokensToNbsp(escaped: string): string {
-    const INDENT_TOKEN_PREFIX = "\u0000IND";
-    const INDENT_TOKEN_SUFFIX = "\u0000";
+    const INDENT_TOKEN_PREFIX = "\x00IND";
+    const INDENT_TOKEN_SUFFIX = "\x00";
     return (escaped || "").replace(new RegExp(`${INDENT_TOKEN_PREFIX}(\\d+)${INDENT_TOKEN_SUFFIX}`, "g"), (_m, nStr) => {
       const n = Math.max(0, Number(nStr) || 0);
       return " ".repeat(n);
