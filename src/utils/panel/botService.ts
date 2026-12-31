@@ -3,7 +3,7 @@
  * Properly handles bot lifecycle to avoid 409 Conflict on restart.
  */
 
-import { Telegraf, Markup } from "telegraf";
+import type { Telegraf } from "telegraf";
 import { logger } from "@utils/logger";
 import { htmlEscape } from "@utils/htmlEscape";
 import { readPanelConfig } from "./configStore";
@@ -15,15 +15,24 @@ let bot: Telegraf | null = null;
 let botTokenRunning = "";
 let launchPromise: Promise<void> | null = null;
 
+let _telegrafMod: typeof import("telegraf") | null = null;
+function getTelegrafModule(): typeof import("telegraf") {
+  return (_telegrafMod ??= require("telegraf"));
+}
+
 /** 暴露当前运行的 Telegraf 实例（供 menuButton 模块按需调用 Bot API）。 */
 export function getTelegrafInstance(): Telegraf | null {
   return bot;
 }
 
-function buildOpenKeyboard(baseUrl: string) {
-  return Markup.inlineKeyboard([
-    [Markup.button.webApp("打开管理面板", webAppUrl(baseUrl))],
-  ]);
+export function buildOpenKeyboard(baseUrl: string) {
+  return {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "打开管理面板", web_app: { url: webAppUrl(baseUrl) }, hide: false }],
+      ],
+    },
+  };
 }
 
 /**
@@ -104,6 +113,7 @@ export async function startPanelBot(): Promise<void> {
   await stopPanelBot();
 
   const proxyAgent = getProxyAgent();
+  const { Telegraf } = getTelegrafModule();
   const instance = new Telegraf(cfg.botToken, {
     telegram: proxyAgent
         ? {
