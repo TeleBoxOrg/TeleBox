@@ -5,7 +5,6 @@
 
 import fs from "fs";
 import path from "path";
-import { createDirectoryInTemp } from "@utils/pathHelpers";
 import { loadPlugins } from "@utils/pluginManager";
 import { logger } from "@utils/logger";
 import type { TpmInstalledPlugin, TpmRemotePlugin } from "./types";
@@ -31,6 +30,7 @@ import {
   rebuildPluginDb as rebuildPluginDbCore,
 } from "@utils/tpm/localDb";
 import type { RemotePluginsIndex } from "@utils/tpm/types";
+import { writePluginFile } from "@utils/tpm/pluginFiles";
 
 export const tpmUpdateEmitter = new EventEmitter();
 export const TPM_UPDATE_EVENT = "progress";
@@ -189,24 +189,13 @@ async function downloadAndWritePlugin(
   if (response.status !== 200 || typeof response.data !== "string") {
     throw new Error(`下载失败 HTTP ${response.status}`);
   }
-  if (!fs.existsSync(PLUGIN_PATH)) {
-    fs.mkdirSync(PLUGIN_PATH, { recursive: true });
-  }
-  const filePath = path.join(PLUGIN_PATH, `${name}.ts`);
-  if (fs.existsSync(filePath)) {
-    const cacheDir = createDirectoryInTemp("plugin_backups");
-    const timestamp = new Date()
-      .toISOString()
-      .replace(/[:.]/g, "-")
-      .slice(0, -5);
-    fs.copyFileSync(
-      filePath,
-      path.join(cacheDir, `${name}_${timestamp}.ts.bak`),
-    );
-  }
-  const oldBackupPath = path.join(PLUGIN_PATH, `${name}.ts.backup`);
-  if (fs.existsSync(oldBackupPath)) fs.unlinkSync(oldBackupPath);
-  fs.writeFileSync(filePath, response.data, "utf-8");
+  writePluginFile({
+    pluginName: name,
+    pluginsDir: PLUGIN_PATH,
+    content: response.data,
+    backupSuffix: ".ts.bak",
+    cleanupLegacyBackup: true,
+  });
 
   const db = await getDatabase();
   db.data[name] = {
@@ -366,18 +355,12 @@ export async function tpmUpdateAll(): Promise<{
           tpmUpdateEmitter.emit(TPM_UPDATE_EVENT, { type: "unchanged", name });
           continue;
         }
-        if (current) {
-          const cacheDir = createDirectoryInTemp("plugin_backups");
-          const timestamp = new Date()
-            .toISOString()
-            .replace(/[:.]/g, "-")
-            .slice(0, -5);
-          fs.copyFileSync(
-            filePath,
-            path.join(cacheDir, `${name}_${timestamp}.ts.bak`),
-          );
-        }
-        fs.writeFileSync(filePath, response.data, "utf-8");
+        writePluginFile({
+          pluginName: name,
+          pluginsDir: PLUGIN_PATH,
+          content: response.data,
+          backupSuffix: ".ts.bak",
+        });
         db.data[name] = {
           url: remote.url,
           desc: remote.desc,
