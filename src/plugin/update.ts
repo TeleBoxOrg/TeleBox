@@ -1,5 +1,5 @@
 import { Plugin } from "@utils/pluginBase";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { Api } from "teleproto";

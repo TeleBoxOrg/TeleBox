@@ -1,4 +1,4 @@
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { Plugin } from "@utils/pluginBase";
 import { Api, TelegramClient } from "teleproto";
 import { RPCError } from "teleproto/errors";

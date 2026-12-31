@@ -9,7 +9,7 @@ import * as crypto from "crypto";
 import * as os from "os";
 import { spawn, type ChildProcess } from "child_process";
 import { openStore, type Store } from "@utils/lowdbStore";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import type { GenerationContext } from "@utils/generationContext";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
 import { htmlEscape } from "@utils/htmlEscape";

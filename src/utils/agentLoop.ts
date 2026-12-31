@@ -268,6 +268,7 @@ ${lastObservation}` : "\u672C\u8F6E\u6CA1\u6709\u53EF\u7528\u89C2\u5BDF\u3002"
 import import_fs3 = require("fs");
 import import_globalClient2 = require("@utils/runtimeManager");
 import import_pluginManager2 = require("@utils/pluginManager");
+import { getPrefixes as sharedGetPrefixes } from "@utils/prefixes";
 const SAFE_MESSAGE_LIMIT = 3900;
 const MAX_REPLY_DOWNLOAD = 20 * 1024 * 1024;
 const MAX_INLINE_TEXT = 6e4;
@@ -610,13 +611,13 @@ function findCommand(commandLine: string) {
 }
 function stripCommandPrefix(commandLine: string) {
   const trimmed = commandLine.trim();
-  const matched = [...(0, import_pluginManager2.getPrefixes)()].sort((left, right) => right.length - left.length).find((prefix) => trimmed.startsWith(prefix));
+  const matched = [...sharedGetPrefixes()].sort((left, right) => right.length - left.length).find((prefix) => trimmed.startsWith(prefix));
   return matched ? trimmed.slice(matched.length).trim() : trimmed;
 }
 function cloneForCapture(msg: any, commandLine: string, outputs: any) {
   const clone = Object.create(Object.getPrototypeOf(msg));
   Object.assign(clone, msg);
-  const prefix = (0, import_pluginManager2.getPrefixes)()[0] || ".";
+  const prefix = sharedGetPrefixes()[0] || ".";
   Object.defineProperty(clone, "message", { value: `${prefix}${commandLine}`, writable: true });
   Object.defineProperty(clone, "text", { value: `${prefix}${commandLine}`, writable: true });
   const capture = async (payload: any) => {

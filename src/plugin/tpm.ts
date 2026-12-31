@@ -5,7 +5,7 @@ import fs from "fs";
 import axios from "axios";
 import { Api } from "teleproto";
 import { safeGetReplyMessage } from "@utils/safeGetMessages";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
 import { codeTag, htmlEscape } from "@utils/htmlEscape";
 import {

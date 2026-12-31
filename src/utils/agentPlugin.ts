@@ -7,12 +7,13 @@ import type { AgentInput, AgentRuntime, RuntimeContext, ChatMessage, ToolCall, T
 import { getPlatform } from "./agentTypes";
 import { Plugin, PluginRuntimeContext } from "@utils/pluginBase";
 import import_pluginManager3 = require("@utils/pluginManager");
+import { getPrefixes as sharedGetPrefixes } from "@utils/prefixes";
 import import_fs4 = require("fs");
 import import_path4 = require("path");
 import import_child_process2 = require("child_process");
 
 // plugins/agent/main.ts
-const prefixes = (0, import_pluginManager3.getPrefixes)();
+const prefixes = sharedGetPrefixes();
 const mainPrefix = prefixes[0] || ".";
 const MAX_WORKSPACE_LIST = 200;
 const SUBCOMMANDS = {

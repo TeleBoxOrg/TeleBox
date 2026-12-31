@@ -1,6 +1,7 @@
 import { Plugin } from "@utils/pluginBase";
 import { Api } from "teleproto";
-import { getPrefixes, loadPlugins } from "@utils/pluginManager";
+import { loadPlugins } from "@utils/pluginManager";
+import { getPrefixes, setPrefixes } from "@utils/prefixes";
 import fs from "fs";
 import path from "path";
 import { htmlEscape } from "@utils/htmlEscape";
@@ -76,13 +77,7 @@ class PrefixPlugin extends Plugin {
       }
       const uniq = Array.from(new Set(list));
       // 直接设置前缀以避免缓存问题
-      const pluginManager = require("@utils/pluginManager");
-      if (pluginManager.setPrefixes) {
-        pluginManager.setPrefixes(uniq);
-      } else {
-        // 备用方案：修改环境变量后重载
-        console.log('[prefix] setPrefixes 不可用，使用备用方案');
-      }
+      setPrefixes(uniq);
       const value = uniq.join(" ");
       (process.env as any).TB_PREFIX = value;
       let persisted = true;

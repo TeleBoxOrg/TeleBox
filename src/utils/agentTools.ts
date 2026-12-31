@@ -7,6 +7,7 @@ import import_path = require("path");
 import import_child_process = require("child_process");
 import import_globalClient = require("@utils/runtimeManager");
 import import_pluginManager = require("@utils/pluginManager");
+import { getPrefixes as sharedGetPrefixes } from "@utils/prefixes";
 const MAX_TOOL_OUTPUT = 2e4;
 const MAX_TEXT_READ = 2 * 1024 * 1024;
 const MAX_WRITE_SIZE = 4 * 1024 * 1024;
@@ -305,7 +306,7 @@ function assertCommandAllowed(command: string, scope: AgentScope) {
 }
 function stripPluginPrefix(commandLine: string) {
   const trimmed = commandLine.trim();
-  const matched = [...(0, import_pluginManager.getPrefixes)()].sort((left, right) => right.length - left.length).find((prefix) => trimmed.startsWith(prefix));
+  const matched = [...sharedGetPrefixes()].sort((left, right) => right.length - left.length).find((prefix) => trimmed.startsWith(prefix));
   return matched ? trimmed.slice(matched.length).trim() : trimmed;
 }
 function formatCommandResult(command: string, cwd: string, result: CommandResult) {

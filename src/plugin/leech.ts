@@ -1,7 +1,7 @@
 import { Api } from "teleproto";
 import { Plugin } from "@utils/pluginBase";
 import { getGlobalClient, tryGetCurrentGenerationContext } from "@utils/runtimeManager";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { LeechDB } from "@utils/leech/leechDB";
 import { LeechService } from "@utils/leech/leechService";
 import { StructuredLeechLogger, createLeechActionId } from "@utils/leech/structuredLogger";

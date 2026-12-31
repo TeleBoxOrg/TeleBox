@@ -1,6 +1,6 @@
 import axios from "axios";
 import _ from "lodash";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { Plugin } from "@utils/pluginBase";
 import { Api } from "teleproto";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
