@@ -8,7 +8,7 @@
  * Only applies the flag on Node.js 22+, as it causes errors on earlier versions.
  * Override file path with TB_LOCALSTORAGE_FILE.
  */
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -73,9 +73,59 @@ if (!fs.existsSync(path.join(cacheDir, 'cjs-helpers.js'))) {
   }
 }
 
-const r = spawnSync(
+const child = spawn(
   process.execPath,
   ['-r', 'tsconfig-paths/register', '-r', esbuildRegister, ...entryArgs],
   { cwd: root, env, stdio: 'inherit' }
 );
-process.exit(r.status === null ? 1 : r.status);
+
+const forwardedSignals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+const seenSignals = new Set();
+let childExited = false;
+
+function cleanupSignalHandlers() {
+  for (const signal of forwardedSignals) {
+    process.removeListener(signal, handlers[signal]);
+  }
+}
+
+const handlers = {};
+for (const signal of forwardedSignals) {
+  handlers[signal] = () => {
+    if (childExited) return;
+    if (seenSignals.has(signal)) {
+      process.exit(1);
+    }
+    seenSignals.add(signal);
+    child.kill(signal);
+  };
+  process.on(signal, handlers[signal]);
+}
+
+child.on('error', (err) => {
+  childExited = true;
+  cleanupSignalHandlers();
+  console.error(`[run-tsx] Failed to spawn child: ${err.message}`);
+  process.exit(1);
+});
+
+child.on('exit', (code, signal) => {
+  childExited = true;
+  cleanupSignalHandlers();
+  if (code !== null) {
+    process.exit(code);
+  }
+  if (signal) {
+    // Re-raise the fatal signal to self with default disposition so callers
+    // (PM2, shells, test runners) observe signal termination rather than exit 1.
+    process.removeAllListeners(signal);
+    try {
+      process.kill(process.pid, signal);
+    } catch {
+      process.exit(1);
+    }
+    setTimeout(() => process.exit(1), 200);
+    return;
+  }
+  process.exit(1);
+});
