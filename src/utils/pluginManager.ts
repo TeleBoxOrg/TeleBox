@@ -2,7 +2,7 @@ import path from "path";
 import fs from "fs";
 import { isValidPlugin, Plugin, type PanelSettingsAdapter } from "@utils/pluginBase";
 import { NewMessageEvent, NewMessage } from "teleproto/events";
-import { AliasDB } from "./aliasDB";
+import { getCachedAliasMap } from "./aliasDB";
 import { isMessageNotModifiedError } from "@utils/errors";
 import { Api } from "teleproto";
 import { cronManager } from "./cronManager";
@@ -172,9 +172,7 @@ async function setPlugins(basePath: string) {
     .readdirSync(basePath)
     .filter((file) => file.endsWith(".ts"));
 
-  const aliasDB = new AliasDB();
-  const aliasList = aliasDB.list();
-  aliasDB.close();
+  const aliasEntries = Array.from(getCachedAliasMap().entries());
 
   for await (const file of files) {
     const pluginPath = path.resolve(basePath, file);
@@ -193,15 +191,15 @@ async function setPlugins(basePath: string) {
       for (const cmd of cmds) {
         plugins.set(cmd, { plugin });
 
-        const relatedAliases = aliasList.filter(
-          (rec) => rec.final === cmd || rec.final.startsWith(cmd + " ")
+        const relatedAliases = aliasEntries.filter(
+          ([, final]) => final === cmd || final.startsWith(cmd + " ")
         );
 
-        for (const rec of relatedAliases) {
-          plugins.set(rec.original, {
+        for (const [original, final] of relatedAliases) {
+          plugins.set(original, {
             plugin,
             original: cmd,
-            aliasFinal: rec.final,
+            aliasFinal: final,
           });
         }
       }
@@ -240,16 +238,15 @@ function getCommandFromMessage(
   const parts = rest.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return null;
 
-  const aliasDB = new AliasDB();
+  const aliasMap = getCachedAliasMap();
   let aliasCandidate: string | null = null;
   for (let i = parts.length; i >= 1; i--) {
     const candidate = parts.slice(0, i).join(" ");
-    if (aliasDB.get(candidate)) {
+    if (aliasMap.get(candidate)) {
       aliasCandidate = candidate;
       break;
     }
   }
-  aliasDB.close();
 
   if (aliasCandidate) {
     return aliasCandidate;

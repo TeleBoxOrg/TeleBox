@@ -1,10 +1,79 @@
 import Database from "better-sqlite3";
 import { createDirectoryInAssets } from "./pathHelpers";
+import fs from "fs";
 import path from "path";
 
 interface AliasRecord {
   original: string;
   final: string;
+}
+
+const ALIAS_CACHE_KEY = Symbol.for("telebox.aliasMapCache");
+const ALIAS_CACHE_VERSION_KEY = Symbol.for("telebox.aliasMapCacheVersion");
+
+interface AliasCacheEntry {
+  map: Map<string, string>;
+  stamp: string;
+}
+
+function getCacheRegistry(): Map<string, AliasCacheEntry> {
+  const g = globalThis as unknown as Record<symbol, Map<string, AliasCacheEntry> | undefined>;
+  if (!g[ALIAS_CACHE_KEY]) {
+    g[ALIAS_CACHE_KEY] = new Map<string, AliasCacheEntry>();
+  }
+  return g[ALIAS_CACHE_KEY];
+}
+
+function getWriteVersion(): number {
+  const g = globalThis as unknown as Record<symbol, number | undefined>;
+  return g[ALIAS_CACHE_VERSION_KEY] || 0;
+}
+
+function bumpWriteVersion(): void {
+  const g = globalThis as unknown as Record<symbol, number | undefined>;
+  g[ALIAS_CACHE_VERSION_KEY] = getWriteVersion() + 1;
+}
+
+function getDefaultAliasDbPath(): string {
+  return path.join(createDirectoryInAssets("alias"), "alias.db");
+}
+
+/** Live alias map (original → final). Cached per DB file path; do not mutate. */
+export function getCachedAliasMap(dbPath?: string): Map<string, string> {
+  const resolvedPath = path.resolve(dbPath || getDefaultAliasDbPath());
+  let fileStamp = "0";
+  let exists = false;
+  try {
+    const st = fs.statSync(resolvedPath);
+    exists = true;
+    fileStamp = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    exists = false;
+  }
+  const stamp = `${fileStamp}:${getWriteVersion()}`;
+  const registry = getCacheRegistry();
+  const cached = registry.get(resolvedPath);
+  if (cached && cached.stamp === stamp) {
+    return cached.map;
+  }
+
+  const map = new Map<string, string>();
+  if (exists) {
+    const aliasDB = new AliasDB(resolvedPath);
+    try {
+      for (const rec of aliasDB.list()) {
+        map.set(rec.original, rec.final);
+      }
+    } finally {
+      aliasDB.close();
+    }
+  }
+  registry.set(resolvedPath, { map, stamp });
+  return map;
+}
+
+export function invalidateAliasCache(): void {
+  bumpWriteVersion();
 }
 
 class AliasDB {
@@ -41,6 +110,7 @@ class AliasDB {
       ON CONFLICT(original) DO UPDATE SET final = excluded.final
     `);
     stmt.run(original, final);
+    bumpWriteVersion();
   }
 
   /**
@@ -63,6 +133,7 @@ class AliasDB {
     const info = this.db
       .prepare(`DELETE FROM aliases WHERE original = ?`)
       .run(original);
+    bumpWriteVersion();
     return info.changes > 0;
   }
 
