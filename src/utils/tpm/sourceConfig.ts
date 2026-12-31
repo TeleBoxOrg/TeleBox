@@ -4,17 +4,15 @@ import { createDirectoryInAssets } from "@utils/pathHelpers";
 import type { CustomSourceConfig } from "./types";
 
 /**
- * Official plugin index URL used by the Panel TPM service.
- * Note: src/plugin/tpm.ts historically uses the hyphenated repo URL
- * (CLI_PLUGINS_INDEX_URL); both values are kept verbatim to avoid changing
- * either caller's network behaviour.
+ * Canonical official plugin index URL (hyphenated repo name, matching GitHub).
+ * The underscore spelling (TeleBox_Plugins) is a legacy alias that returned
+ * identical content.
  */
 export const PLUGINS_INDEX_URL =
-  "https://raw.githubusercontent.com/TeleBoxOrg/TeleBox_Plugins/main/plugins.json";
-
-/** Legacy CLI plugin index URL used by src/plugin/tpm.ts. */
-export const CLI_PLUGINS_INDEX_URL =
   "https://raw.githubusercontent.com/TeleBoxOrg/TeleBox-Plugins/main/plugins.json";
+
+/** Legacy alias of PLUGINS_INDEX_URL kept for existing CLI callers. */
+export const CLI_PLUGINS_INDEX_URL = PLUGINS_INDEX_URL;
 
 const CUSTOM_SOURCE_CONFIG_PATH = path.join(
   createDirectoryInAssets("tpm"),

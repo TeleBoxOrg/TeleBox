@@ -112,10 +112,10 @@ test('normalizeGithubUrl is idempotent for blob and raw query URLs', () => {
 
 // ---------- sourceConfig ----------
 
-test('index URL constants preserve each caller URL verbatim', () => {
+test('index URL constants both resolve to the canonical hyphenated URL', () => {
   assert.equal(
     PLUGINS_INDEX_URL,
-    'https://raw.githubusercontent.com/TeleBoxOrg/TeleBox_Plugins/main/plugins.json',
+    'https://raw.githubusercontent.com/TeleBoxOrg/TeleBox-Plugins/main/plugins.json',
   );
   assert.equal(
     CLI_PLUGINS_INDEX_URL,
