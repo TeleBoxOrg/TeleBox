@@ -7,7 +7,9 @@
     "tpm": "node scripts/run-tsx.cjs ./src/plugin/tpm.ts",
     "dev": "NODE_ENV=development node scripts/run-tsx.cjs ./src/index.ts",
     "leech:smoke": "node scripts/run-tsx.cjs ./scripts/leech-smoke.ts",
-    "precompile": "node scripts/precompile-plugins.cjs"
+    "precompile": "node scripts/precompile-plugins.cjs",
+    "test": "node scripts/run-tsx.cjs --test scripts/*.test.cjs tests/*.test.cjs",
+    "typecheck": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
@@ -25,10 +27,7 @@
     "node": "24.x"
   },
   "overrides": {
-    "glob": "^11.0.0",
-    "smartcrop-sharp": {
-      "sharp": "$sharp"
-    }
+    "glob": "^11.0.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -40,30 +39,25 @@
     "@types/node": "^26.6.12",
     "@types/opencc-js": "^1.4.2",
     "@types/qrcode-terminal": "^0.12.2",
-    "@vitalets/google-translate-api": "^9.2.1",
     "archiver": "^8.0.0",
     "axios": "^1.22.0",
     "better-sqlite3": "^13.2.0",
+    "big-integer": "^1.6.52",
     "canvas": "^3.2.5",
     "cheerio": "^1.2.0",
     "cron": "^4.4.2",
     "dayjs": "^1.11.23",
     "dotenv": "^18.0.10",
-    "emoji-db": "^16.0.1",
     "esbuild": "^0.28.2",
-    "jimp": "^2.3.0",
+    "https-proxy-agent": "^5.0.1",
     "js-yaml": "^5.6.0",
     "lodash": "^4.17.21",
     "lowdb": "^8.0.2",
-    "lru-cache": "^11.6.0",
     "modern-gif": "^2.0.4",
-    "node-schedule": "^2.1.2",
     "opencc-js": "^1.4.2",
     "p-limit": "^7.3.3",
     "qrcode-terminal": "^0.12.0",
-    "runes": "^0.4.3",
     "sharp": "^0.35.6",
-    "smartcrop-sharp": "^2.0.8",
     "ssh2": "^1.15.0",
     "telegraf": "^4.16.3",
     "teleproto": "^1.236.0",
