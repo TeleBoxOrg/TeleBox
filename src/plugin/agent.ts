@@ -12,6 +12,14 @@ import {
   type AgentPlatform,
   type AgentOptions,
 } from "@utils/agentCore";
+import {
+  stripTelegramHtml,
+  truncateAgentText as truncate2,
+  toBuffer,
+  detectImageMime,
+  documentName,
+  safeFileName,
+} from "@utils/agentFormat";
 
 // Re-export 所有公开类型
 export type {
@@ -23,46 +31,12 @@ export type {
 } from "@utils/agentCore";
 
 // ── teleproto 专属常量和工具函数 ──
-const SAFE_MESSAGE_LIMIT = 3900;
 const MAX_REPLY_DOWNLOAD = 20 * 1024 * 1024;
 const MAX_INLINE_TEXT = 6e4;
 const IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const TEXT_EXTENSIONS = /\.(txt|md|csv|json|jsonl|yaml|yml|toml|ini|cfg|conf|log|py|ts|js|jsx|tsx|sh|bat|ps1|html|htm|xml|sql|go|rs|java|c|cpp|h|cs|php|rb|swift|kt|env|properties)$/i;
 const TEXT_MIMES = /^(text\/|application\/(json|javascript|xml|x-yaml|x-sh|x-python|toml|csv|sql|typescript))/i;
 
-function stripTelegramHtml(text: string): string {
-  return String(text || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|blockquote|pre)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\n{3,}/g, "\n\n").trim();
-}
-
-function truncate2(text: string, max = SAFE_MESSAGE_LIMIT): string {
-  const v = String(text || "");
-  return v.length <= max ? v : `${v.slice(0, max - 18)}\n\u2026（已截断）`;
-}
-
-function toBuffer(value: unknown): Buffer | null {
-  if (Buffer.isBuffer(value)) return value;
-  if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === "string") return Buffer.from(value, "binary");
-  return null;
-}
-
-function detectImageMime(buffer: Buffer): string | null {
-  if (buffer.length < 12) return null;
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
-  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return "image/png";
-  if (buffer.subarray(0, 4).toString("ascii") === "GIF8") return "image/gif";
-  if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
-  return null;
-}
-
-function documentName(message: any): string {
-  const attrs = message?.media?.document?.attributes || [];
-  return String(attrs.map((a: any) => a?.fileName).find(Boolean) || "");
-}
-
-function safeFileName(name: string): string {
-  return (import_path.basename(name || "attachment").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "attachment").slice(0, 120);
-}
 
 // ── teleproto Platform 实现 ──
 const platform: AgentPlatform = {

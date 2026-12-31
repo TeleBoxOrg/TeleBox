@@ -3,6 +3,14 @@ import { createToolRuntime, workspaceDir } from "./agentTools";
 import { readConfig, getProvider, getModelTimeout, getCommandTimeout, getMaxSteps, getContextLimit, getDisplayName, getSession, conversationToMessages, appendConversation, getSkillText } from "./agentStore";
 import type { AgentInput, RuntimeContext, ChatMessage, ToolCall, ToolResult, Usage, AIProvider, AgentScope, AgentOptions, AgentConfig, RunAgentResult, WorkspaceRef } from "./agentTypes";
 import { getPlatform } from "./agentTypes";
+import {
+  stripTelegramHtml,
+  truncateAgentText as truncate2,
+  toBuffer,
+  detectImageMime,
+  documentName,
+  safeFileName,
+} from "@utils/agentFormat";
 
 // plugins/agent/agent.ts
 function buildSystemPrompt(input: AgentInput) {
@@ -258,7 +266,6 @@ ${lastObservation}` : "\u672C\u8F6E\u6CA1\u6709\u53EF\u7528\u89C2\u5BDF\u3002"
 
 // plugins/agent/telegram.ts
 import import_fs3 = require("fs");
-import import_path3 = require("path");
 import import_globalClient2 = require("@utils/runtimeManager");
 import import_pluginManager2 = require("@utils/pluginManager");
 const SAFE_MESSAGE_LIMIT = 3900;
@@ -285,14 +292,7 @@ function tgHtmlBlockquote(html: string, expandable = false) {
 function renderSharedAiIcon(icon: any) {
   return tgEscape(icon?.value || "\u{1F916}");
 }
-function stripTelegramHtml(text: string) {
-  return String(text || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|blockquote|pre)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\n{3,}/g, "\n\n").trim();
-}
-function truncate2(text: string, max = SAFE_MESSAGE_LIMIT) {
-  const value = String(text || "");
-  return value.length <= max ? value : `${value.slice(0, max - 18)}
-\u2026\uFF08\u5DF2\u622A\u65AD\uFF09`;
-}
+
 function payloadText(payload: any) {
   if (typeof payload === "string") return payload;
   if (!payload || typeof payload !== "object") return "";
@@ -601,29 +601,6 @@ ${chunk}`
     await this.finish(`${prefix}\uFF1A${detail}`, this.usage);
   }
 };
-function toBuffer(value: unknown) {
-  if (Buffer.isBuffer(value)) return value;
-  if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === "string") return Buffer.from(value, "binary");
-  return null;
-}
-function detectImageMime(buffer: any) {
-  if (buffer.length < 12) return null;
-  if (buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255) return "image/jpeg";
-  if (buffer[0] === 137 && buffer[1] === 80 && buffer[2] === 78 && buffer[3] === 71) return "image/png";
-  if (buffer.subarray(0, 4).toString("ascii") === "GIF8") return "image/gif";
-  if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") {
-    return "image/webp";
-  }
-  return null;
-}
-function documentName(message: ChatMessage) {
-  const attributes = message?.media?.document?.attributes || [];
-  return String(attributes.map((item: any) => item?.fileName).find(Boolean) || "");
-}
-function safeFileName(name: string) {
-  return (import_path3.basename(name || "attachment").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "attachment").slice(0, 120);
-}
 async function buildReplyContext(msg: any, workspace: any) {
   return getPlatform().buildReplyContext(msg, workspace);
 }
