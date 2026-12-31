@@ -34,16 +34,27 @@ function runNpm(args: string[]): void {
  * @param pkg 包名
  * @param version 版本号（可选）
  */
+// 进程内已确认安装成功的缓存（按 fullName 区分版本），避免重复 require.resolve / npm install
+const verifiedPackagesKey = Symbol.for("telebox.npmInstall.verifiedPackages");
+const globalScope = globalThis as typeof globalThis & { [verifiedPackagesKey]?: Set<string> };
+const verifiedPackages = (globalScope[verifiedPackagesKey] ??= new Set<string>());
+
 export function npm_install(pkg: string, version?: string) {
   const fullName = version ? `${pkg}@${version}` : pkg;
 
+  if (verifiedPackages.has(fullName)) {
+    return;
+  }
+
   try {
     require.resolve(pkg);
+    verifiedPackages.add(fullName);
     console.log(`Package "${pkg}" is already installed.`);
   } catch {
     console.log(`Installing ${fullName}...`);
     try {
       runNpm(["install", fullName]);
+      verifiedPackages.add(fullName);
       console.log(`Package "${fullName}" installed successfully.`);
     } catch (error: any) {
       const stderr = error?.stderr?.toString?.() || error?.message || String(error);
