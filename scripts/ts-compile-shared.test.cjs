@@ -162,6 +162,76 @@ test('precompile: preserves transform cache, removes stale plugins, parallel out
   assert.ok(fs.existsSync(path.join(root, '.plugin-cache', 'cjs-helpers.js')));
 });
 
+test('precompile: batches into one esbuild.build and links shared helpers', (t) => {
+  const root = isolatedRoot(t);
+  fs.mkdirSync(path.join(root, 'src', 'plugin'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'plugins', 'zeta.ts'),
+    'export class Zeta { #v = 5; add(n: number) { this.#v += n; return this.#v; } }\n');
+  fs.writeFileSync(path.join(root, 'plugins', 'alpha.ts'), 'export const alpha: number = 1;\n');
+  fs.writeFileSync(path.join(root, 'src', 'plugin', 'builtin.ts'),
+    'export async function runLater() { return 42; }\n');
+
+  const transformMarker = path.join(root, '.plugin-cache', 'transform', 'keep.js');
+  fs.mkdirSync(path.dirname(transformMarker), { recursive: true });
+  fs.writeFileSync(transformMarker, 'sentinel');
+  const staleSrc = path.join(root, '.plugin-cache', 'src', 'plugin', 'stale.js');
+  fs.mkdirSync(path.dirname(staleSrc), { recursive: true });
+  fs.writeFileSync(staleSrc, 'stale');
+
+  fs.writeFileSync(path.join(root, 'esbuild-count-hook.cjs'), `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const esbuildPath = require.resolve('esbuild');
+    const real = require('esbuild');
+    const counts = { build: 0, transform: 0, transformSync: 0 };
+    const wrapped = new Proxy(real, {
+      get(target, prop) {
+        if (prop === 'build' || prop === 'transform' || prop === 'transformSync') {
+          return (...args) => { counts[prop]++; return target[prop](...args); };
+        }
+        return target[prop];
+      },
+    });
+    require.cache[esbuildPath] = {
+      id: esbuildPath, filename: esbuildPath, loaded: true, exports: wrapped,
+    };
+    process.on('exit', () => {
+      fs.writeFileSync(path.join(__dirname, 'esbuild-counts.json'), JSON.stringify(counts));
+    });
+  `);
+
+  const res = runNode(root, ['-r', './esbuild-count-hook.cjs', 'scripts/precompile-plugins.cjs'], {
+    TB_PRECOMPILE_CONCURRENCY: '4',
+  });
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  const counts = JSON.parse(fs.readFileSync(path.join(root, 'esbuild-counts.json'), 'utf8'));
+  assert.deepEqual(counts, { build: 1, transform: 0, transformSync: 0 });
+  assert.match(res.stdout, /\[precompile\] Done! 3 files, \d+\.\d{2} MB total/);
+  assert.ok(fs.existsSync(transformMarker), 'transform cache must survive precompile cleanup');
+  assert.ok(!fs.existsSync(staleSrc), 'stale src/plugin output must be removed');
+
+  const zetaCode = fs.readFileSync(path.join(root, '.plugin-cache', 'plugins', 'zeta.js'), 'utf8');
+  const helpersAbs = path.join(root, 'scripts', 'cjs-helpers.js');
+  assert.ok(zetaCode.includes(`require(${JSON.stringify(helpersAbs)})`),
+    `zeta must require shared helpers:\n${zetaCode.slice(0, 300)}`);
+  assert.ok(!/^var __/m.test(zetaCode), 'inline esbuild helper declarations must be stripped');
+
+  const check = runNode(root, ['-e', `
+    const assert = require('node:assert/strict');
+    const { Zeta } = require('./.plugin-cache/plugins/zeta.js');
+    const z = new Zeta();
+    assert.equal(z.add(3), 8);
+    assert.equal(z.add(2), 10);
+    assert.equal(require('./.plugin-cache/plugins/alpha.js').alpha, 1);
+    Promise.resolve(require('./.plugin-cache/src/plugin/builtin.js').runLater()).then((v) => {
+      assert.equal(v, 42);
+      console.log('batch-ok');
+    });
+  `]);
+  assert.equal(check.status, 0, `${check.stdout}\n${check.stderr}`);
+  assert.match(check.stdout, /batch-ok/);
+});
+
 test('precompile: exits non-zero and reports errors when a plugin fails', (t) => {
   const root = isolatedRoot(t);
   fs.writeFileSync(path.join(root, 'plugins', 'ok.ts'), 'export const ok = 1;\n');

@@ -7,8 +7,7 @@
 const esbuild = require('esbuild');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
-const { stripAndLinkHelpers, getTransformOptions } = require('./ts-compile-shared.cjs');
+const { stripAndLinkHelpers } = require('./ts-compile-shared.cjs');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const PLUGIN_DIRS = [
@@ -17,6 +16,8 @@ const PLUGIN_DIRS = [
 ];
 const HELPERS_PATH = path.join(PROJECT_ROOT, 'scripts', 'cjs-helpers.js');
 const CACHE_DIR = path.join(PROJECT_ROOT, '.plugin-cache');
+const BATCH_OUT_DIR = path.join(CACHE_DIR, 'batch');
+const STRICT_DIRECTIVE = '"use strict";\n';
 
 // Read target from tsconfig.json
 let target = 'es2020';
@@ -29,26 +30,26 @@ try {
   // fall back to es2020
 }
 
-async function precompileFile(tsPath, relPath) {
-  const source = fs.readFileSync(tsPath, 'utf8');
-  const result = await esbuild.transform(source, getTransformOptions(tsPath, target));
-  const code = stripAndLinkHelpers(result.code, HELPERS_PATH);
-
-  const cachePath = path.join(CACHE_DIR, relPath.replace(/\.ts$/, '.js'));
-  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-  fs.writeFileSync(cachePath, code, 'utf8');
-  return cachePath;
+// esbuild.build(format: 'cjs') emits a leading "use strict"; directive before
+// inline helpers, whereas transform() output starts directly at `var __...`.
+// Preserve that directive and apply identical helper linking to the body.
+function linkBuildHelpers(code) {
+  if (code.startsWith(STRICT_DIRECTIVE)) {
+    return STRICT_DIRECTIVE + stripAndLinkHelpers(code.slice(STRICT_DIRECTIVE.length), HELPERS_PATH);
+  }
+  return stripAndLinkHelpers(code, HELPERS_PATH);
 }
 
-async function runPool(tasks, concurrency, worker) {
-  let next = 0;
-  const runners = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
-    while (next < tasks.length) {
-      const index = next++;
-      await worker(tasks[index]);
-    }
-  });
-  await Promise.all(runners);
+function writeAtomic(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
+    throw err;
+  }
 }
 
 async function main() {
@@ -70,29 +71,68 @@ async function main() {
       tasks.push({ tsPath, relPath: path.relative(PROJECT_ROOT, tsPath) });
     }
   }
+  tasks.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
 
-  const concurrency = Math.max(1, Number(process.env.TB_PRECOMPILE_CONCURRENCY) ||
-    Math.max(1, Math.min(8, os.cpus().length)));
-  let totalSize = 0;
-  let succeeded = 0;
-  let failed = 0;
-
-  await runPool(tasks, concurrency, async (task) => {
-    try {
-      const cachePath = await precompileFile(task.tsPath, task.relPath);
-      totalSize += fs.statSync(cachePath).size;
-      succeeded++;
-    } catch (err) {
-      failed++;
-      console.error(`  ✗ ${task.relPath}: ${err.message}`);
-    }
-  });
-
-  console.log(`[precompile] Done! ${succeeded}/${tasks.length} files, ${(totalSize / 1024 / 1024).toFixed(2)} MB total` +
-    (failed ? ` (${failed} failed)` : ''));
-  if (failed > 0) {
-    process.exitCode = 1;
+  if (tasks.length === 0) {
+    console.log('[precompile] Done! 0 files, 0.00 MB total');
+    return;
   }
+
+  const entryPoints = {};
+  const targetByOutput = new Map();
+  for (const task of tasks) {
+    const key = task.relPath.replace(/\.ts$/, '').split(path.sep).join('/');
+    entryPoints[key] = task.tsPath;
+    task.cachePath = path.join(CACHE_DIR, task.relPath.replace(/\.ts$/, '.js'));
+    targetByOutput.set(path.resolve(BATCH_OUT_DIR, `${key}.js`), task);
+  }
+
+  let result;
+  try {
+    result = await esbuild.build({
+      entryPoints,
+      bundle: false,
+      format: 'cjs',
+      platform: 'node',
+      target,
+      outdir: BATCH_OUT_DIR,
+      outExtension: { '.js': '.js' },
+      sourcemap: false,
+      write: false,
+    });
+  } catch (err) {
+    if (Array.isArray(err.errors)) {
+      for (const e of err.errors) {
+        const file = e.location && e.location.file ? `${e.location.file}: ` : '';
+        console.error(`  ✗ ${file}${e.text}`);
+      }
+    }
+    throw err;
+  }
+
+  if (result.outputFiles.length !== tasks.length) {
+    throw new Error(`Expected ${tasks.length} precompile outputs, got ${result.outputFiles.length}`);
+  }
+
+  let totalSize = 0;
+  const seen = new Set();
+  for (const out of result.outputFiles) {
+    const task = targetByOutput.get(path.resolve(out.path));
+    if (!task || seen.has(task.cachePath)) {
+      throw new Error(`Unexpected precompile output path: ${out.path}`);
+    }
+    seen.add(task.cachePath);
+    try {
+      const code = linkBuildHelpers(out.text);
+      writeAtomic(task.cachePath, code);
+      totalSize += Buffer.byteLength(code, 'utf8');
+    } catch (err) {
+      console.error(`  ✗ ${task.relPath}: ${err.message}`);
+      throw err;
+    }
+  }
+
+  console.log(`[precompile] Done! ${seen.size} files, ${(totalSize / 1024 / 1024).toFixed(2)} MB total`);
 }
 
 if (require.main === module) {
