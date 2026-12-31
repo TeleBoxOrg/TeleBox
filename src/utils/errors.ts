@@ -21,3 +21,48 @@ export function isMessageNotModifiedError(error: unknown): boolean {
   }`;
   return /MESSAGE_NOT_MODIFIED|message (?:is )?not modified|message data is identical/i.test(text);
 }
+
+/**
+ * Extract the code from an unknown caught error (e.g., Node.js errno codes).
+ */
+export function getErrorCode(error: unknown): string | undefined {
+  if (
+    error !== null &&
+    error !== undefined &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof (error as { code: unknown }).code === "string"
+  ) {
+    return (error as { code: string }).code;
+  }
+  return undefined;
+}
+
+/**
+ * Narrow an unknown caught value to an Error instance.
+ * Returns the Error if it is one, otherwise wraps it in a new Error.
+ */
+export function toError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  return new Error(getErrorMessage(error));
+}
+
+/**
+ * Extract stdout/stderr/message from a child_process.exec error (or any object
+ * that carries those fields). Missing fields return empty strings.
+ */
+export function getExecErrorOutput(error: unknown): {
+  stdout: string;
+  stderr: string;
+  message: string;
+} {
+  if (error !== null && error !== undefined && typeof error === "object") {
+    const obj = error as Record<string, unknown>;
+    return {
+      stdout: typeof obj.stdout === "string" ? obj.stdout : String(obj.stdout ?? "").trim(),
+      stderr: typeof obj.stderr === "string" ? obj.stderr : String(obj.stderr ?? "").trim(),
+      message: getErrorMessage(error),
+    };
+  }
+  return { stdout: "", stderr: "", message: getErrorMessage(error) };
+}
