@@ -252,18 +252,6 @@ export function isRunnableRepo(repo: string, version: TeleBoxVersion): boolean {
   return isValidRepo(repo, version) && hasUsableNodeModules(repo);
 }
 
-function uniqueDirs(dirs: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const dir of dirs) {
-    const resolved = path.resolve(dir);
-    if (seen.has(resolved)) continue;
-    seen.add(resolved);
-    out.push(resolved);
-  }
-  return out;
-}
-
 /** Current process install root (PM2 --cwd, npm start, etc.). */
 export function findCurrentInstallRoot(): string | null {
   const candidates = [

@@ -42,11 +42,6 @@ export interface VersionSwitchState {
   stagedSecrets: Partial<Record<"password" | "code", string>>;
 }
 
-interface StoredSecret {
-  expiresAt: number;
-  value: string;
-}
-
 export const DEFAULT_SWITCH_HOME = path.join(os.homedir(), ".telebox-switch");
 
 function stateFile(home: string): string {
@@ -150,34 +145,4 @@ export function resolveExternalSessionPath(
 ): string | null {
   const selection = loadSwitchState(home).sessions[version];
   return selection.kind === "external" ? selection.path : null;
-}
-
-export function writeSecret(
-  value: string,
-  ttlMs: number,
-  home = DEFAULT_SWITCH_HOME,
-): string {
-  const dir = path.join(home, "secrets");
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
-  const file = path.join(
-    dir,
-    `${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2)}.json`,
-  );
-  const payload: StoredSecret = { expiresAt: Date.now() + ttlMs, value };
-  atomicWrite(file, JSON.stringify(payload));
-  return file;
-}
-
-export function consumeSecret(file: string): string | null {
-  if (!fs.existsSync(file)) return null;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<StoredSecret>;
-    if (typeof parsed.value !== "string" || typeof parsed.expiresAt !== "number") {
-      return null;
-    }
-    return parsed.expiresAt > Date.now() ? parsed.value : null;
-  } finally {
-    fs.rmSync(file, { force: true });
-  }
 }

@@ -270,67 +270,6 @@ export function queueStatusDelete(
 }
 
 /**
- * Delete a message by id with exponential backoff using a fresh client.
- * Use after blocking ops that may invalidate msg._client.
- */
-export async function deleteStatusMessage(
-  peerId: unknown,
-  msgId: number,
-  delays: number[] = [0, 2000, 4000, 8000, 15000],
-): Promise<boolean> {
-  const peer = normalizeDeletePeer(peerId) ?? peerId;
-  if (peer == null || !msgId) return false;
-
-  for (let attempt = 0; attempt < delays.length; attempt++) {
-    if (delays[attempt] > 0) {
-      await new Promise((r) => setTimeout(r, delays[attempt]));
-    }
-    try {
-      const freshClient = (await getGlobalClient()) as {
-        deleteMessages: (
-          entity: unknown,
-          ids: number[],
-          opts?: { revoke?: boolean },
-        ) => Promise<unknown>;
-        connect?: () => Promise<void>;
-        connected?: boolean;
-      };
-
-      // After long sync work the TCP session may be dead — try reconnect once
-      if (attempt > 0 && typeof freshClient.connect === "function") {
-        try {
-          await freshClient.connect();
-        } catch {
-          /* ignore */
-        }
-      }
-
-      await freshClient.deleteMessages(peer, [msgId], { revoke: true });
-      console.log(`[MSG] status message deleted (attempt ${attempt + 1})`);
-      // drop from pending if present
-      const rest = loadPendingDeletes().filter(
-        (x) =>
-          !(
-            x.msgId === msgId &&
-            (x.chatId === String(peer) || x.chatId === normalizeDeletePeer(peerId))
-          ),
-      );
-      if (rest.length !== loadPendingDeletes().length) savePendingDeletes(rest);
-      return true;
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(
-        `[MSG] delete status message failed (attempt ${attempt + 1}):`,
-        message,
-      );
-    }
-  }
-  console.error("[MSG] status message delete exhausted retries — queue for next boot");
-  queueStatusDelete(peer, msgId);
-  return false;
-}
-
-/**
  * Flush deletes that failed while the client was dead (e.g. after npm install + exit).
  * Call once after runtime is fully online.
  */
