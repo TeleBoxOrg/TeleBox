@@ -7,15 +7,18 @@
  *   - Compiled JS is smaller than original TS source retained by tsx
  *   - Shared CJS helpers instead of per-file inlining
  *   - Precompiled plugins skip runtime compilation entirely
+ *   - Disk transform cache for non-plugin .ts/.tsx files
  *
  * Path aliases (@utils/*, etc.) are resolved by tsconfig-paths/register,
  * which must be loaded via -r BEFORE this module.
  */
 const esbuild = require('esbuild');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { register } = require('node:module');
 const { pathToFileURL } = require('node:url');
+const { stripAndLinkHelpers, getTransformOptions } = require('./ts-compile-shared.cjs');
 
 // Register ESM loader for dynamic import() with path aliases and .ts files
 register(pathToFileURL(path.join(__dirname, 'esbuild-esm-loader.mjs')).href);
@@ -36,25 +39,12 @@ try {
 // Precompiled plugin cache
 const PROJECT_ROOT = path.join(__dirname, '..');
 const CACHE_DIR = path.join(PROJECT_ROOT, '.plugin-cache');
+const TRANSFORM_CACHE_DIR = path.join(CACHE_DIR, 'transform');
 const PLUGIN_DIRS = [
   path.join(PROJECT_ROOT, 'plugins'),
   path.join(PROJECT_ROOT, 'src', 'plugin'),
 ];
 const HELPERS_PATH = path.join(__dirname, 'cjs-helpers.js');
-
-// Strip esbuild's inline CJS helpers (replaced by shared cjs-helpers.js module)
-function stripHelpers(code) {
-  if (!code.startsWith('var __')) {
-    return code; // no helpers to strip
-  }
-  // Find the first 'var ' line that doesn't start with 'var __'
-  // This marks the end of the esbuild CJS helper block
-  const match = code.match(/^var [^_]/m);
-  if (match) {
-    return code.slice(match.index);
-  }
-  return code;
-}
 
 function getCachedPluginPath(filename) {
   const normalized = path.resolve(filename);
@@ -62,25 +52,34 @@ function getCachedPluginPath(filename) {
     if (normalized.startsWith(pluginDir + path.sep)) {
       const relPath = path.relative(PROJECT_ROOT, normalized);
       const cachePath = path.join(CACHE_DIR, relPath.replace(/\.ts$/, '.js'));
-      if (fs.existsSync(cachePath)) {
-        // 源文件比缓存新（如插件热更新后未重跑 precompile）→ 缓存失效，回退到即时编译
+      try {
+        const cacheStat = fs.statSync(cachePath);
         try {
-          if (fs.statSync(normalized).mtimeMs > fs.statSync(cachePath).mtimeMs) {
+          // 源文件比缓存新（如插件热更新后未重跑 precompile）→ 缓存失效，回退到即时编译
+          if (fs.statSync(normalized).mtimeMs > cacheStat.mtimeMs) {
             return null;
           }
-        } catch { /* stat 失败则继续用缓存 */ }
+        } catch { /* source stat 失败则沿用缓存 */ }
         return cachePath;
+      } catch {
+        // 缓存不存在则回退到即时编译
       }
     }
   }
   return null;
 }
 
+function getTransformCachePath(source, loader) {
+  const hash = crypto.createHash('sha256')
+    .update(`${esbuild.version}\0${target}\0${loader}\0${source}`)
+    .digest('hex');
+  return path.join(TRANSFORM_CACHE_DIR, `${hash}.js`);
+}
+
 /**
  * Compile a .ts (or .tsx) file with esbuild and hand the JS to Node's module system.
  * - Precompiled plugins load cached .js directly (no runtime compilation)
- * - All other .ts files are compiled on-the-fly with shared CJS helpers
- *   (helpers stripped and replaced with a require() for the shared module)
+ * - All other .ts files compile via a disk transform cache with shared CJS helpers
  */
 function compileTS(module, filename) {
   // Check for precompiled cache first (plugin files)
@@ -91,23 +90,27 @@ function compileTS(module, filename) {
     return;
   }
 
-  // On-the-fly compilation for non-plugin files
   const source = fs.readFileSync(filename, 'utf8');
-  const ext = path.extname(filename);
-  const result = esbuild.transformSync(source, {
-    loader: ext === '.tsx' ? 'tsx' : 'ts',
-    target: target,
-    format: 'cjs',
-    sourcemap: false,
-    sourcefile: filename,
-  });
+  const loader = path.extname(filename) === '.tsx' ? 'tsx' : 'ts';
+  const cachePath = getTransformCachePath(source, loader);
+  try {
+    const cached = fs.readFileSync(cachePath, 'utf8');
+    module._compile(cached, filename);
+    return;
+  } catch {
+    // Cache miss or unreadable cache — fall through to fresh compile
+  }
 
-  // Strip inline CJS helpers and inject shared helpers require
-  let code = result.code;
-  if (code.startsWith('var __')) {
-    code = stripHelpers(code);
-    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField, __typeError, __accessCheck, __privateGet, __privateAdd, __privateSet, __privateMethod } = require(${JSON.stringify(HELPERS_PATH)});\n`;
-    code = helpersRequire + code;
+  const result = esbuild.transformSync(source, getTransformOptions(filename, target));
+  const code = stripAndLinkHelpers(result.code, HELPERS_PATH);
+
+  try {
+    fs.mkdirSync(TRANSFORM_CACHE_DIR, { recursive: true });
+    const tmpPath = `${cachePath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmpPath, code, 'utf8');
+    fs.renameSync(tmpPath, cachePath);
+  } catch {
+    // Cache write failure must never break module loading
   }
 
   module._compile(code, filename);
@@ -123,6 +126,7 @@ require.extensions['.tsx'] = compileTS;
 const Module = require('node:module');
 const originalLoad = Module._load;
 let lowdbCompat = null;
+const lowdbMergedCache = new WeakMap();
 function isPluginFilename(filename) {
   return (
     typeof filename === 'string' &&
@@ -131,17 +135,25 @@ function isPluginFilename(filename) {
   );
 }
 Module._load = function (request, parent, isMain) {
+  if (request !== 'lowdb') return originalLoad.apply(this, arguments);
   const loaded = originalLoad.apply(this, arguments);
-  if (request === 'lowdb' && isPluginFilename(parent?.filename)) {
-    if (!lowdbCompat) {
-      lowdbCompat = require(path.join(__dirname, '..', 'src', 'utils', 'lowdbNodeCompat.ts'));
+  if (isPluginFilename(parent?.filename)) {
+    if ((typeof loaded === 'object' && loaded !== null) || typeof loaded === 'function') {
+      let merged = lowdbMergedCache.get(loaded);
+      if (!merged) {
+        if (!lowdbCompat) {
+          lowdbCompat = require(path.join(__dirname, '..', 'src', 'utils', 'lowdbNodeCompat.ts'));
+        }
+        merged = {
+          ...loaded,
+          Low: lowdbCompat.Low,
+          JSONFile: lowdbCompat.JSONFile,
+          JSONFilePreset: lowdbCompat.JSONFilePreset,
+        };
+        lowdbMergedCache.set(loaded, merged);
+      }
+      return merged;
     }
-    return {
-      ...loaded,
-      Low: lowdbCompat.Low,
-      JSONFile: lowdbCompat.JSONFile,
-      JSONFilePreset: lowdbCompat.JSONFilePreset,
-    };
   }
   return loaded;
 };

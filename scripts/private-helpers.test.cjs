@@ -46,7 +46,7 @@ function isolated(t) {
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.mkdirSync(path.join(root, 'plugins'));
   for (const name of ['cjs-helpers.js', 'esbuild-register.cjs',
-    'precompile-plugins.cjs', 'esbuild-esm-loader.mjs']) {
+    'precompile-plugins.cjs', 'esbuild-esm-loader.mjs', 'ts-compile-shared.cjs']) {
     fs.copyFileSync(path.join(__dirname, name), path.join(root, 'scripts', name));
   }
   // ESM imports do not use NODE_PATH. Resolve the installed esbuild once and

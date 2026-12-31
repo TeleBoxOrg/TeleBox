@@ -7,6 +7,8 @@
 const esbuild = require('esbuild');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const { stripAndLinkHelpers, getTransformOptions } = require('./ts-compile-shared.cjs');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const PLUGIN_DIRS = [
@@ -27,89 +29,75 @@ try {
   // fall back to es2020
 }
 
-function stripHelpers(code) {
-  if (!code.startsWith('var __')) {
-    return code; // no helpers to strip
-  }
-  // Find the first 'var ' line that doesn't start with 'var __'
-  // This marks the end of the esbuild CJS helper block
-  const match = code.match(/^var [^_]/m);
-  if (match) {
-    return code.slice(match.index);
-  }
-  return code;
-}
-
-function precompileFile(tsPath, relPath) {
+async function precompileFile(tsPath, relPath) {
   const source = fs.readFileSync(tsPath, 'utf8');
-  const ext = path.extname(tsPath);
-  const result = esbuild.transformSync(source, {
-    loader: ext === '.tsx' ? 'tsx' : 'ts',
-    target: target,
-    format: 'cjs',
-    sourcemap: false,
-    sourcefile: tsPath,
-  });
+  const result = await esbuild.transform(source, getTransformOptions(tsPath, target));
+  const code = stripAndLinkHelpers(result.code, HELPERS_PATH);
 
-  // Strip the inline CJS helpers (only if present)
-  let code = result.code;
-  let helpersWereStripped = code.startsWith('var __');
-  if (helpersWereStripped) {
-    code = stripHelpers(code);
-    // Prepend require for shared helpers
-    const helpersRequire = `const { __create, __defProp, __getOwnPropDesc, __getOwnPropNames, __getProtoOf, __hasOwnProp, __defNormalProp, __export, __copyProps, __toESM, __toCommonJS, __publicField, __typeError, __accessCheck, __privateGet, __privateAdd, __privateSet, __privateMethod } = require(${JSON.stringify(HELPERS_PATH)});\n`;
-    code = helpersRequire + code;
-  }
-
-  // Write to cache
   const cachePath = path.join(CACHE_DIR, relPath.replace(/\.ts$/, '.js'));
   fs.mkdirSync(path.dirname(cachePath), { recursive: true });
   fs.writeFileSync(cachePath, code, 'utf8');
-
   return cachePath;
 }
 
-function main() {
-  console.log('[precompile] Starting plugin precompilation...');
-  console.log('[precompile] Cache dir:', CACHE_DIR);
+async function runPool(tasks, concurrency, worker) {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+    while (next < tasks.length) {
+      const index = next++;
+      await worker(tasks[index]);
+    }
+  });
+  await Promise.all(runners);
+}
 
-  // Clean cache dir
-  if (fs.existsSync(CACHE_DIR)) {
-    fs.rmSync(CACHE_DIR, { recursive: true });
+async function main() {
+  // Clean only precompiled plugin outputs; preserve the runtime transform cache.
+  for (const staleDir of [path.join(CACHE_DIR, 'plugins'), path.join(CACHE_DIR, 'src', 'plugin')]) {
+    fs.rmSync(staleDir, { recursive: true, force: true });
   }
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 
-  // Copy shared helpers to cache dir
   const helpersSrc = path.join(PROJECT_ROOT, 'scripts', 'cjs-helpers.js');
   const helpersDst = path.join(CACHE_DIR, 'cjs-helpers.js');
   fs.copyFileSync(helpersSrc, helpersDst);
-  console.log('[precompile] Copied shared helpers to cache');
 
-  let totalFiles = 0;
-  let totalSize = 0;
-
+  const tasks = [];
   for (const dir of PLUGIN_DIRS) {
     if (!fs.existsSync(dir)) continue;
-    const files = fs.readdirSync(dir).filter(f => f.endsWith('.ts'));
-    console.log(`[precompile] Found ${files.length} .ts files in ${path.relative(PROJECT_ROOT, dir)}`);
-
-    for (const file of files) {
+    for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.ts'))) {
       const tsPath = path.join(dir, file);
-      const relPath = path.relative(PROJECT_ROOT, tsPath);
-      try {
-        const cachePath = precompileFile(tsPath, relPath);
-        const size = fs.statSync(cachePath).size;
-        totalFiles++;
-        totalSize += size;
-        console.log(`  ✓ ${relPath} → ${(size/1024).toFixed(1)} KB`);
-      } catch (err) {
-        console.error(`  ✗ ${relPath}: ${err.message}`);
-      }
+      tasks.push({ tsPath, relPath: path.relative(PROJECT_ROOT, tsPath) });
     }
   }
 
-  console.log(`\n[precompile] Done! ${totalFiles} files, ${(totalSize/1024/1024).toFixed(2)} MB total`);
-  console.log('[precompile] Cache ready at:', CACHE_DIR);
+  const concurrency = Math.max(1, Number(process.env.TB_PRECOMPILE_CONCURRENCY) ||
+    Math.max(1, Math.min(8, os.cpus().length)));
+  let totalSize = 0;
+  let succeeded = 0;
+  let failed = 0;
+
+  await runPool(tasks, concurrency, async (task) => {
+    try {
+      const cachePath = await precompileFile(task.tsPath, task.relPath);
+      totalSize += fs.statSync(cachePath).size;
+      succeeded++;
+    } catch (err) {
+      failed++;
+      console.error(`  ✗ ${task.relPath}: ${err.message}`);
+    }
+  });
+
+  console.log(`[precompile] Done! ${succeeded}/${tasks.length} files, ${(totalSize / 1024 / 1024).toFixed(2)} MB total` +
+    (failed ? ` (${failed} failed)` : ''));
+  if (failed > 0) {
+    process.exitCode = 1;
+  }
 }
 
-main();
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`[precompile] Fatal error: ${err.message}`);
+    process.exitCode = 1;
+  });
+}
