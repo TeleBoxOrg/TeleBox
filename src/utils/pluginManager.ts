@@ -4,6 +4,7 @@ import { isValidPlugin, Plugin, type PanelSettingsAdapter } from "@utils/pluginB
 import { NewMessageEvent, NewMessage } from "teleproto/events";
 import { getCachedAliasMap } from "./aliasDB";
 import { isMessageNotModifiedError } from "@utils/errors";
+import { getPrefixes, setPrefixes } from "./prefixes";
 import { Api } from "teleproto";
 import { cronManager } from "./cronManager";
 import {
@@ -48,6 +49,9 @@ const CACHE_PURGE_EXCLUDE = new Set<string>([
   path.resolve(PROJECT_ROOT, "src/utils/pluginManager.js"),
   path.resolve(PROJECT_ROOT, "src/utils/pluginBase.ts"),
   path.resolve(PROJECT_ROOT, "src/utils/pluginBase.js"),
+  // prefixes.ts owns prefix state; purging resets state and re-logs banner.
+  path.resolve(PROJECT_ROOT, "src/utils/prefixes.ts"),
+  path.resolve(PROJECT_ROOT, "src/utils/prefixes.js"),
   path.resolve(PROJECT_ROOT, "src/utils/cronManager.ts"),
   path.resolve(PROJECT_ROOT, "src/utils/cronManager.js"),
   path.resolve(PROJECT_ROOT, "src/utils/runtimeManager.ts"),
@@ -71,26 +75,6 @@ const CACHE_PURGE_EXCLUDE = new Set<string>([
   // is harmless (stateless) but wasteful — every plugin re-require()s it.
   path.resolve(PROJECT_ROOT, "scripts/cjs-helpers.js"),
 ]);
-
-let prefixes = [".", "。", "$"];
-const envPrefixes =
-  process.env.TB_PREFIX?.split(/\s+/g).filter((p) => p.length > 0) || [];
-if (envPrefixes.length > 0) {
-  prefixes = envPrefixes;
-} else if (process.env.NODE_ENV === "development") {
-  prefixes = ["!", "！"];
-}
-console.log(
-  `[PREFIXES] ${prefixes.join(" ")} (${envPrefixes.length > 0 ? "" : "可"}使用环境变量 TB_PREFIX 覆盖, 多个前缀用空格分隔)`
-);
-
-function getPrefixes(): string[] {
-  return prefixes;
-}
-
-function setPrefixes(newList: string[]): void {
-  prefixes = newList;
-}
 
 function normalizePath(filePath: string): string {
   return path.resolve(filePath);

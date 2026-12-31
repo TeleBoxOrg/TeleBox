@@ -1,5 +1,5 @@
 import { Plugin } from "@utils/pluginBase";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import os from "os";
 import path from "path";
 import fs from "fs/promises";

@@ -13,7 +13,7 @@
  */
 
 import { Plugin } from "@utils/pluginBase";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { htmlEscape } from "@utils/htmlEscape";
 import { logger } from "@utils/logger";
 import { Api } from "teleproto";

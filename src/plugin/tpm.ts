@@ -1,11 +1,10 @@
 import { Plugin, isValidPlugin } from "@utils/pluginBase";
-import { createDirectoryInTemp } from "@utils/pathHelpers";
 import path from "path";
 import fs from "fs";
 import axios from "axios";
 import { Api } from "teleproto";
 import { safeGetReplyMessage } from "@utils/safeGetMessages";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
 import { codeTag, htmlEscape } from "@utils/htmlEscape";
 import {
@@ -31,6 +30,7 @@ import {
   isLocallyModifiedPlugin,
   rebuildPluginDb as rebuildPluginDbCore,
 } from "@utils/tpm/localDb";
+import { writePluginFile } from "@utils/tpm/pluginFiles";
 
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];
@@ -235,26 +235,19 @@ async function installRemotePlugin(plugin: string, msg: Api.Message) {
       await sendOrEditMessage(statusMsg, `无法下载插件 ${plugin}`);
       return;
     }
-    const filePath = path.join(PLUGIN_PATH, `${plugin}.ts`);
-    const oldBackupPath = path.join(PLUGIN_PATH, `${plugin}.ts.backup`);
-
-    if (fs.existsSync(filePath)) {
-      const cacheDir = createDirectoryInTemp("plugin_backups");
-      const timestamp = new Date()
-        .toISOString()
-        .replace(/[:.]/g, "-")
-        .slice(0, -5);
-      const backupPath = path.join(cacheDir, `${plugin}_${timestamp}.ts.bak`);
-      fs.copyFileSync(filePath, backupPath);
+    const { backupPath, removedLegacyBackupPath } = writePluginFile({
+      pluginName: plugin,
+      pluginsDir: PLUGIN_PATH,
+      content: response.data,
+      backupSuffix: ".ts.bak",
+      cleanupLegacyBackup: true,
+    });
+    if (backupPath) {
       console.log(`[TPM] 旧插件已转移到缓存: ${backupPath}`);
     }
-
-    if (fs.existsSync(oldBackupPath)) {
-      fs.unlinkSync(oldBackupPath);
-      console.log(`[TPM] 已清理旧备份文件: ${oldBackupPath}`);
+    if (removedLegacyBackupPath) {
+      console.log(`[TPM] 已清理旧备份文件: ${removedLegacyBackupPath}`);
     }
-
-    fs.writeFileSync(filePath, response.data);
 
     try {
       const db = await getDatabase();
@@ -321,25 +314,19 @@ async function installAllPlugins(msg: Api.Message) {
           continue;
         }
 
-        const filePath = path.join(PLUGIN_PATH, `${plugin}.ts`);
-        const oldBackupPath = path.join(PLUGIN_PATH, `${plugin}.ts.backup`);
-
-        if (fs.existsSync(filePath)) {
-          const cacheDir = createDirectoryInTemp("plugin_backups");
-          const timestamp = new Date()
-            .toISOString()
-            .replace(/[:.]/g, "-")
-            .slice(0, -5);
-          const backupPath = path.join(cacheDir, `${plugin}_${timestamp}.ts.bak`);
-          fs.copyFileSync(filePath, backupPath);
+        const { backupPath, removedLegacyBackupPath } = writePluginFile({
+          pluginName: plugin,
+          pluginsDir: PLUGIN_PATH,
+          content: response.data,
+          backupSuffix: ".ts.bak",
+          cleanupLegacyBackup: true,
+        });
+        if (backupPath) {
           console.log(`[TPM] 旧插件已转移到缓存: ${backupPath}`);
         }
-        if (fs.existsSync(oldBackupPath)) {
-          fs.unlinkSync(oldBackupPath);
-          console.log(`[TPM] 已清理旧备份文件: ${oldBackupPath}`);
+        if (removedLegacyBackupPath) {
+          console.log(`[TPM] 已清理旧备份文件: ${removedLegacyBackupPath}`);
         }
-
-        fs.writeFileSync(filePath, response.data);
 
         try {
           const db = await getDatabase();
@@ -441,29 +428,20 @@ async function installMultiplePlugins(pluginNames: string[], msg: Api.Message) {
           continue;
         }
 
-        const filePath = path.join(PLUGIN_PATH, `${pluginName}.ts`);
-        const oldBackupPath = path.join(PLUGIN_PATH, `${pluginName}.ts.backup`);
-
-        if (fs.existsSync(filePath)) {
-          const cacheDir = createDirectoryInTemp("plugin_backups");
-          const timestamp = new Date()
-            .toISOString()
-            .replace(/[:.]/g, "-")
-            .slice(0, -5);
-          const backupPath = path.join(
-            cacheDir,
-            `${pluginName}_${timestamp}.ts`
-          );
-          fs.copyFileSync(filePath, backupPath);
+        // This call site historically used `.ts` (not `.ts.bak`) for backup names.
+        const { backupPath, removedLegacyBackupPath } = writePluginFile({
+          pluginName,
+          pluginsDir: PLUGIN_PATH,
+          content: response.data,
+          backupSuffix: ".ts",
+          cleanupLegacyBackup: true,
+        });
+        if (backupPath) {
           console.log(`[TPM] 旧插件已转移到缓存: ${backupPath}`);
         }
-
-        if (fs.existsSync(oldBackupPath)) {
-          fs.unlinkSync(oldBackupPath);
-          console.log(`[TPM] 已清理旧备份文件: ${oldBackupPath}`);
+        if (removedLegacyBackupPath) {
+          console.log(`[TPM] 已清理旧备份文件: ${removedLegacyBackupPath}`);
         }
-
-        fs.writeFileSync(filePath, response.data);
 
         try {
           const db = await getDatabase();
@@ -1209,16 +1187,15 @@ export async function updateAllPlugins(
           continue;
         }
 
-        const cacheDir = createDirectoryInTemp("plugin_backups");
-        const timestamp = new Date()
-          .toISOString()
-          .replace(/[:.]/g, "-")
-          .slice(0, -5);
-        const backupPath = path.join(cacheDir, `${pluginName}_${timestamp}.ts`);
-        fs.copyFileSync(filePath, backupPath);
-        console.log(`[TPM] 旧版本已备份到: ${backupPath}`);
-
-        fs.writeFileSync(filePath, remoteContent);
+        const { backupPath } = writePluginFile({
+          pluginName,
+          pluginsDir: PLUGIN_PATH,
+          content: remoteContent,
+          backupSuffix: ".ts",
+        });
+        if (backupPath) {
+          console.log(`[TPM] 旧版本已备份到: ${backupPath}`);
+        }
 
         try {
           db.data[pluginName]._updatedAt = Date.now();

@@ -7,8 +7,8 @@ import path from "path";
 import {
   getPluginEntry,
   listCommands,
-  getPrefixes,
 } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { AliasDB } from "@utils/aliasDB";
 import { readDisplayVersion } from "@utils/teleboxInfoHelper";
 import { getPanelSettingsProvider } from "./settingsRegistry";

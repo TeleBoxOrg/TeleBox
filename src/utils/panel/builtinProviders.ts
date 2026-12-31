@@ -7,11 +7,8 @@ import fs from "fs";
 import path from "path";
 import { openStore, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets, writeEnvKey } from "@utils/pathHelpers";
-import {
-  getPrefixes,
-  setPrefixes,
-  loadPlugins,
-} from "@utils/pluginManager";
+import { loadPlugins } from "@utils/pluginManager";
+import { getPrefixes, setPrefixes } from "@utils/prefixes";
 import {
   registerPanelSettings,
   unregisterPanelSettings,

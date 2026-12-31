@@ -186,7 +186,7 @@ async function callOpenAIChat(provider: AIProvider, messages: ChatMessage[], too
   const error = apiError(response.data);
   if (error) throw new Error(error);
   const message = response.data?.choices?.[0]?.message;
-  if (!message) throw new Error("\u6A21\u578B\u6CA1\u6709\u8FD4\u56DE\u6D88\u606F");
+  if (!message) throw new Error("模型没有返回消息");
   const calls = (message.tool_calls || []).map((call: ToolCall, index: number) => ({
     id: String(call.id || `call_${Date.now()}_${index}`),
     name: String(call.function?.name || call.name || ""),
@@ -506,9 +506,9 @@ async function callModel(provider: AIProvider, messages: ChatMessage[], tools: T
         ...message,
         content: [
           message.content,
-          "[\u63A5\u53E3\u517C\u5BB9\u6A21\u5F0F] \u5F53\u524D\u6A21\u578B\u63A5\u53E3\u62D2\u7EDD\u539F\u751F\u5DE5\u5177\u5B9A\u4E49\u3002\u9700\u8981\u6267\u884C\u5DE5\u5177\u65F6\uFF0C\u53EA\u8FD4\u56DE\u4E00\u4E2A\u4E25\u683C JSON\uFF1A",
-          '{"tool":"\u5DE5\u5177\u540D","arguments":{"\u53C2\u6570":"\u503C"}}',
-          "\u4E0D\u8981\u7528\u81EA\u7136\u8BED\u8A00\u58F0\u79F0\u5DE5\u5177\u5DF2\u7ECF\u6267\u884C\u3002"
+          "[接口兼容模式] 当前模型接口拒绝原生工具定义。需要执行工具时，只返回一个严格 JSON：",
+          '{"tool":"工具名","arguments":{"参数":"值"}}',
+          "不要用自然语言声称工具已经执行。"
         ].join("\n")
       } : message
     );

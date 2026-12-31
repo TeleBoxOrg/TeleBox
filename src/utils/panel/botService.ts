@@ -5,6 +5,7 @@
 
 import { Telegraf, Markup } from "telegraf";
 import { logger } from "@utils/logger";
+import { htmlEscape } from "@utils/htmlEscape";
 import { readPanelConfig } from "./configStore";
 import { isPanelAdminUser } from "./auth";
 import { getOwnerId } from "./owner";
@@ -135,8 +136,8 @@ export async function startPanelBot(): Promise<void> {
       }
       const name = latest.displayName || "TeleBox Panel";
       await ctx.reply(
-        `🎛️ <b>${escapeHtml(name)}</b>\n` +
-          `你好 ${escapeHtml(ctx.from.first_name || "")}！\n` +
+        `🎛️ <b>${htmlEscape(name)}</b>\n` +
+          `你好 ${htmlEscape(ctx.from.first_name || "")}！\n` +
           `点击下方按钮打开管理面板。`,
         {
           parse_mode: "HTML",
@@ -231,12 +232,4 @@ export async function stopPanelBot(): Promise<void> {
   await new Promise((r) => setTimeout(r, 500));
 
   logger.info("[panel-bot] stopped");
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, '"');
 }

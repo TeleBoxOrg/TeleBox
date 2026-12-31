@@ -5,24 +5,24 @@ import type { AgentInput, RuntimeContext, ChatMessage, ToolCall, ToolResult, Usa
 import { getPlatform } from "./agentTypes";
 import {
   stripTelegramHtml,
-  truncateAgentText as truncate2,
+  truncateAgentText,
   toBuffer,
   detectImageMime,
   documentName,
   safeFileName,
 } from "@utils/agentFormat";
+import { listCommands, dealCommandPluginWithMessage } from "@utils/pluginManager";
 
-// plugins/agent/agent.ts
 function buildSystemPrompt(input: AgentInput) {
   const runtime = input.runtime!;
   const { displayName, config } = input;
-  const scopeText = runtime.scope === "system" ? "\u7CFB\u7EDF\u7EA7" : "TeleBox \u9879\u76EE\u7EA7";
+  const scopeText = runtime.scope === "system" ? "系统级" : "TeleBox 项目级";
   const pathRules = runtime.scope === "system" ? [
-    "\u7CFB\u7EDF\u7EA7\u6A21\u5F0F\u5141\u8BB8\u5728\u64CD\u4F5C\u7CFB\u7EDF\u6388\u4E88\u7684\u6743\u9650\u5185\u4F7F\u7528\u7EDD\u5BF9\u8DEF\u5F84\u548C\u6267\u884C\u7CFB\u7EDF\u547D\u4EE4\u3002",
-    "\u76F8\u5BF9\u6587\u4EF6\u8DEF\u5F84\u9ED8\u8BA4\u4EE5\u5F53\u524D\u9694\u79BB\u5DE5\u4F5C\u533A\u4E3A\u6839\uFF1B\u9700\u8981\u64CD\u4F5C\u5176\u5B83\u4F4D\u7F6E\u65F6\u660E\u786E\u4F7F\u7528\u7EDD\u5BF9\u8DEF\u5F84\u3002"
+    "系统级模式允许在操作系统授予的权限内使用绝对路径和执行系统命令。",
+    "相对文件路径默认以当前隔离工作区为根；需要操作其它位置时明确使用绝对路径。"
   ] : [
-    "TeleBox \u6A21\u5F0F\u53EA\u5141\u8BB8\u6587\u4EF6\u5DE5\u5177\u8BBF\u95EE\u9879\u76EE\u6839\u76EE\u5F55\u548C\u5F53\u524D\u5DE5\u4F5C\u533A\u3002",
-    "\u4E0D\u8981\u6267\u884C\u6574\u673A\u66F4\u65B0\u3001\u8F6F\u4EF6\u5B89\u88C5\u3001\u8D26\u6237\u3001\u6CE8\u518C\u8868\u3001\u5173\u673A\u91CD\u542F\u7B49\u7CFB\u7EDF\u7EA7\u64CD\u4F5C\uFF1B\u8FD9\u7C7B\u4EFB\u52A1\u8981\u6C42\u7528\u6237\u6539\u7528 .sysagent\u3002"
+    "TeleBox 模式只允许文件工具访问项目根目录和当前工作区。",
+    "不要执行整机更新、软件安装、账户、注册表、关机重启等系统级操作；这类任务要求用户改用 .sysagent。"
   ];
   return [
     displayName ? `[身份]\n你是运行在 TeleBox 中的${scopeText}编程智能体，自定义名称为「${displayName}」。` : `[身份]\n你是运行在 TeleBox 中的${scopeText}编程智能体；当前未设置自定义名称。`,
@@ -215,7 +215,7 @@ async function runAgent(input: AgentInput): Promise<RunAgentResult> {
       if (turn.text.trim()) return { answer: turn.text.trim(), usage };
       messages.push({
         role: "user",
-        content: "\u4F60\u8FD9\u4E00\u8F6E\u6CA1\u6709\u8FD4\u56DE\u6587\u672C\u4E5F\u6CA1\u6709\u8C03\u7528\u5DE5\u5177\u3002\u8BF7\u4E3B\u52A8\u9009\u62E9\u4E00\u4E2A\u5177\u4F53\u4E0B\u4E00\u6B65\uFF08\u8BFB\u53D6\u3001\u641C\u7D22\u3001\u8FD0\u884C\u547D\u4EE4\u6216\u4FEE\u6539\uFF09\u5E76\u6267\u884C\uFF1B\u4EC5\u5F53\u4EFB\u52A1\u5DF2\u5B8C\u6210\u65F6\u624D\u76F4\u63A5\u7ED9\u51FA\u7B80\u6D01\u6700\u7EC8\u7B54\u590D\u3002\u4E0D\u8981\u53EA\u8BF4\u660E\u4F60\u6253\u7B97\u505A\u4EC0\u4E48\u3002"
+        content: "你这一轮没有返回文本也没有调用工具。请主动选择一个具体下一步（读取、搜索、运行命令或修改）并执行；仅当任务已完成时才直接给出简洁最终答复。不要只说明你打算做什么。"
       });
       continue;
     }
@@ -224,7 +224,7 @@ async function runAgent(input: AgentInput): Promise<RunAgentResult> {
       messages.push(toolResultMessage(
         selectedCalls[selectedCalls.length - 1],
         true,
-        `\u672C\u8F6E\u5DF2\u6267\u884C ${selectedCalls.length}/${calls.length} \u6B21\u5DE5\u5177\u8C03\u7528\uFF08\u4E0A\u9650 ${tools.maxCallsPerTurn}\uFF09\uFF0C\u5269\u4F59 ${calls.length - selectedCalls.length} \u4E2A\u5C06\u5728\u4E0B\u4E00\u8F6E\u7EE7\u7EED\u3002`
+        `本轮已执行 ${selectedCalls.length}/${calls.length} 次工具调用（上限 ${tools.maxCallsPerTurn}），剩余 ${calls.length - selectedCalls.length} 个将在下一轮继续。`
       ));
     }
     messages.push({ role: "assistant", content: turn.text, toolCalls: selectedCalls });
@@ -234,7 +234,7 @@ async function runAgent(input: AgentInput): Promise<RunAgentResult> {
       const count = (callCounts.get(key) || 0) + 1;
       callCounts.set(key, count);
       if (count > 3) {
-        const content = "\u76F8\u540C\u7684\u5DE5\u5177\u8C03\u7528\u5DF2\u8FDE\u7EED 3 \u6B21\u4E14\u672A\u4EA7\u751F\u65B0\u8FDB\u5C55\uFF0C\u5DF2\u81EA\u52A8\u8DF3\u8FC7\u3002\u8BF7\u6362\u4E00\u79CD\u65B9\u6CD5\uFF1A\u5148\u8BFB\u53D6\u4E0A\u4E00\u6B21\u7684\u771F\u5B9E\u8FD4\u56DE\u5B9A\u4F4D\u6839\u56E0\uFF0C\u6216\u57FA\u4E8E\u73B0\u6709\u89C2\u5BDF\u7ED9\u51FA\u7ED3\u8BBA\uFF1B\u82E5\u786E\u5B9E\u65E0\u6CD5\u7EE7\u7EED\u8BF7\u660E\u8BF4\u539F\u56E0\u3002";
+        const content = "相同的工具调用已连续 3 次且未产生新进展，已自动跳过。请换一种方法：先读取上一次的真实返回定位根因，或基于现有观察给出结论；若确实无法继续请明说原因。";
         messages.push(toolResultMessage(call, false, content));
         lastObservation = content;
         continue;
@@ -249,25 +249,21 @@ async function runAgent(input: AgentInput): Promise<RunAgentResult> {
   messages.push({
     role: "user",
     content: [
-      "\u5DF2\u8FBE\u5230\u672C\u8F6E\u5DE5\u5177\u8C03\u7528\u4E0A\u9650\uFF0C\u4E0D\u80FD\u518D\u8C03\u7528\u5DE5\u5177\u3002\u8BF7\u4EC5\u73B0\u6709\u771F\u5B9E\u89C2\u5BDF\u4E3A\u4F9D\u636E\uFF0C\u7ED9\u7528\u6237\u4E00\u4E2A\u6700\u7EC8\u72B6\u6001\uFF1A\u5DF2\u5B8C\u6210\u4EC0\u4E48\u3001\u9A8C\u8BC1\u7ED3\u679C\u3001\u5C1A\u672A\u5B8C\u6210\u4EC0\u4E48\u53CA\u539F\u56E0\u3002\u82E5\u9700\u7EE7\u7EED\u53EF\u8BA9\u7528\u6237\u7528 .plan \u91CD\u542F\u5E76\u8865\u5145\u6B65\u9AA4\u3002",
-      "\u8BF7\u53EA\u6839\u636E\u5DF2\u7ECF\u53D1\u751F\u7684\u771F\u5B9E\u5DE5\u5177\u89C2\u5BDF\uFF0C\u7ED9\u7528\u6237\u4E00\u4E2A\u6700\u7EC8\u72B6\u6001\uFF1A\u5B8C\u6210\u4E86\u4EC0\u4E48\u3001\u9A8C\u8BC1\u7ED3\u679C\u3001\u5C1A\u672A\u5B8C\u6210\u4EC0\u4E48\u4EE5\u53CA\u539F\u56E0\u3002",
-      lastObservation ? `\u6700\u8FD1\u89C2\u5BDF\uFF1A
-${lastObservation}` : "\u672C\u8F6E\u6CA1\u6709\u53EF\u7528\u89C2\u5BDF\u3002"
+      "已达到本轮工具调用上限，不能再调用工具。请仅现有真实观察为依据，给用户一个最终状态：已完成什么、验证结果、尚未完成什么及原因。若需继续可让用户用 .plan 重启并补充步骤。",
+      "请只根据已经发生的真实工具观察，给用户一个最终状态：完成了什么、验证结果、尚未完成什么以及原因。",
+      lastObservation ? `最近观察：
+${lastObservation}` : "本轮没有可用观察。"
     ].join("\n\n")
   });
   const finalTurn = await callModel(runtime.provider, messages as ChatMessage[], [], runtime.timeoutMs);
   usage = addUsage(usage, finalTurn.usage);
   await input.onUsage?.(usage);
   return {
-    answer: finalTurn.text.trim() || `\u5DF2\u8FBE\u5230\u6700\u5927\u5DE5\u4F5C\u8F6E\u6570\uFF08${runtime.maxSteps}\uFF09\uFF0C\u65E0\u6CD5\u5728\u672C\u8F6E\u786E\u8BA4\u4EFB\u52A1\u5B8C\u6574\u5B8C\u6210\u3002\u6700\u8FD1\u89C2\u5BDF\uFF1A${lastObservation || "\u65E0"}`,
+    answer: finalTurn.text.trim() || `已达到最大工作轮数（${runtime.maxSteps}），无法在本轮确认任务完整完成。最近观察：${lastObservation || "无"}`,
     usage
   };
 }
-
-// plugins/agent/telegram.ts
-import import_fs3 = require("fs");
-import import_globalClient2 = require("@utils/runtimeManager");
-import import_pluginManager2 = require("@utils/pluginManager");
+import { getPrefixes as sharedGetPrefixes } from "@utils/prefixes";
 const SAFE_MESSAGE_LIMIT = 3900;
 const MAX_REPLY_DOWNLOAD = 20 * 1024 * 1024;
 const MAX_INLINE_TEXT = 6e4;
@@ -300,19 +296,19 @@ function payloadText(payload: any) {
   for (const key of ["text", "message", "caption"]) {
     if (typeof record[key] === "string") return record[key];
   }
-  if (record.file || record.files || record.media) return "\uFF08\u53D1\u9001\u4E86\u6587\u4EF6\u6216\u5A92\u4F53\uFF09";
+  if (record.file || record.files || record.media) return "（发送了文件或媒体）";
   return "";
 }
 function redactText(text: string, provider: AIProvider) {
   let result = String(text || "");
   const secrets = [provider?.api_key, ...Object.entries(process.env).filter(([key, value]) => typeof value === "string" && /(key|token|secret|password|cookie|authorization)/i.test(key)).map(([, value]) => value as string)].filter((value): value is string => Boolean(value && value.length >= 8)).sort((left, right) => right.length - left.length);
   for (const secret of secrets) {
-    const visible = secret.length > 12 ? `${secret.slice(0, 4)}\u2026${secret.slice(-4)}` : "***";
+    const visible = secret.length > 12 ? `${secret.slice(0, 4)}…${secret.slice(-4)}` : "***";
     result = result.split(secret).join(visible);
   }
-  return result.replace(/\b(sk-[A-Za-z0-9._-]{10,})\b/g, (value) => `${value.slice(0, 4)}\u2026${value.slice(-4)}`).replace(
+  return result.replace(/\b(sk-[A-Za-z0-9._-]{10,})\b/g, (value) => `${value.slice(0, 4)}…${value.slice(-4)}`).replace(
     /(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})/gi,
-    (_match, prefix, value) => `${prefix}${String(value).slice(0, 4)}\u2026${String(value).slice(-4)}`
+    (_match, prefix, value) => `${prefix}${String(value).slice(0, 4)}…${String(value).slice(-4)}`
   );
 }
 async function safeEdit(msg: any, text: string, options: AgentOptions = {}) {
@@ -382,43 +378,43 @@ function markdownToTelegramHtml(markdown: any) {
     return `\0INLINE${index}\0`;
   });
   let html = tgEscape(source);
-  html = html.replace(/^#{1,6}\s+(.+)$/gm, "<b>$1</b>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/__([^_\n]+)__/g, "<b>$1</b>").replace(/~~([^~\n]+)~~/g, "<s>$1</s>").replace(/\[([^\]\n]+)]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>').replace(/\u0000INLINE(\d+)\u0000/g, (_match, index) => inlineCodes[Number(index)] || "").replace(/\u0000BLOCK(\d+)\u0000/g, (_match, index) => blocks[Number(index)] || "");
+  html = html.replace(/^#{1,6}\s+(.+)$/gm, "<b>$1</b>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/__([^_\n]+)__/g, "<b>$1</b>").replace(/~~([^~\n]+)~~/g, "<s>$1</s>").replace(/\[([^\]\n]+)]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>').replace(/\x00INLINE(\d+)\x00/g, (_match, index) => inlineCodes[Number(index)] || "").replace(/\x00BLOCK(\d+)\x00/g, (_match, index) => blocks[Number(index)] || "");
   return html.trim();
 }
 function usageTotal(usage: Usage) {
   if (typeof usage?.total === "number") return String(usage.total);
   const total = (usage?.prompt || 0) + (usage?.completion || 0);
-  return total ? String(total) : "\u672A\u77E5";
+  return total ? String(total) : "未知";
 }
 function elapsed(startedAt: number) {
   const seconds = Math.max(0, Math.round((Date.now() - startedAt) / 1e3));
-  if (seconds < 60) return `${seconds}\u79D2`;
+  if (seconds < 60) return `${seconds}秒`;
   const minutes = Math.floor(seconds / 60);
-  return `${minutes}\u5206${seconds % 60}\u79D2`;
+  return `${minutes}分${seconds % 60}秒`;
 }
 function toolLabel(name: string) {
   return ({
-    update_plan: "\u66F4\u65B0\u8BA1\u5212",
-    list_files: "\u5217\u51FA\u6587\u4EF6",
-    read_file: "\u8BFB\u53D6\u6587\u4EF6",
-    search_files: "\u641C\u7D22\u4EE3\u7801",
-    write_file: "\u5199\u5165\u6587\u4EF6",
-    replace_text: "\u4FEE\u6539\u6587\u4EF6",
-    delete_file: "\u5220\u9664\u6587\u4EF6",
-    run_command: "\u8FD0\u884C\u547D\u4EE4",
-    list_plugins: "\u5217\u51FA\u63D2\u4EF6",
-    run_plugin: "\u8C03\u7528\u63D2\u4EF6",
-    send_file: "\u53D1\u9001\u6587\u4EF6"
+    update_plan: "更新计划",
+    list_files: "列出文件",
+    read_file: "读取文件",
+    search_files: "搜索代码",
+    write_file: "写入文件",
+    replace_text: "修改文件",
+    delete_file: "删除文件",
+    run_command: "运行命令",
+    list_plugins: "列出插件",
+    run_plugin: "调用插件",
+    send_file: "发送文件"
   } as Record<string, string>)[name] || name;
 }
 function summarizeArgs(args: Record<string, unknown>) {
   for (const key of ["command", "path", "file", "target", "query", "url", "caption"]) {
-    if (args[key] !== void 0) return truncate2(String(args[key]).replace(/\s+/g, " "), 180);
+    if (args[key] !== void 0) return truncateAgentText(String(args[key]).replace(/\s+/g, " "), 180);
   }
-  if (Array.isArray(args.items)) return `${args.items.length} \u4E2A\u8BA1\u5212\u6B65\u9AA4`;
+  if (Array.isArray(args.items)) return `${args.items.length} 个计划步骤`;
   const keys = Object.keys(args);
-  if (keys.length === 1) return truncate2(String(args[keys[0]]).replace(/\s+/g, " "), 180);
-  return keys.join(", ") || "\u65E0\u53C2\u6570";
+  if (keys.length === 1) return truncateAgentText(String(args[keys[0]]).replace(/\s+/g, " "), 180);
+  return keys.join(", ") || "无参数";
 }
 const AgentStatus = class {
   startedAt: any;
@@ -441,7 +437,7 @@ const AgentStatus = class {
   constructor(input: AgentInput) {
     this.startedAt = Date.now();
     this.step = 1;
-    this.state = "\u6B63\u5728\u63A5\u6536\u4EFB\u52A1\uFF0C\u51C6\u5907\u52A8\u624B\u2026";
+    this.state = "正在接收任务，准备动手…";
     this.latest = "";
     this.observations = [];
     this.toolCount = 0;
@@ -463,22 +459,22 @@ const AgentStatus = class {
   }
   async setPlan(plan: any) {
     this.plan = plan;
-    this.state = "\u8BA1\u5212\u5DF2\u66F4\u65B0\uff0c\u9a6c\u4e0d\u505c\u6b65\u5730\u63a8\u8fdb\u2026";
+    this.state = "计划已更新，马不停步地推进…";
     await this.render(true);
   }
   async thinking() {
-    this.state = "\u6B63\u5728\u5206\u6790\u5F53\u524D\u60C5\u51B5\uFF0C\u51B3\u5B9A\u4E0B\u4E00\u6B65\u2026";
+    this.state = "正在分析当前情况，决定下一步…";
     await this.render();
   }
   async toolStart(name: string, args: Record<string, unknown>) {
-    this.state = `${toolLabel(name)}\uFF1A${summarizeArgs(args)}`;
+    this.state = `${toolLabel(name)}：${summarizeArgs(args)}`;
     await this.render(true);
   }
   async toolFinish(name: string, args: Record<string, unknown>, result: ToolResult) {
-    const firstLine = result.content.split(/\r?\n/).find((line: string) => line.trim()) || "\u65E0\u8F93\u51FA";
-    this.latest = `${result.ok ? "\u2713" : "\u2717"} ${toolLabel(name)}\uFF1A${summarizeArgs(args)}
-${truncate2(firstLine, 220)}`;
-    this.state = result.ok ? "\u5DF2\u62FF\u5230\u7ED3\u679C\uFF0C\u6B63\u5728\u63A8\u8FDB\u2026" : "\u8FD9\u6B65\u51FA\u4E86\u70B9\u72B6\u51B5\uFF0C\u6B63\u5728\u67E5\u539F\u56E0\u2026";
+    const firstLine = result.content.split(/\r?\n/).find((line: string) => line.trim()) || "无输出";
+    this.latest = `${result.ok ? "✓" : "✗"} ${toolLabel(name)}：${summarizeArgs(args)}
+${truncateAgentText(firstLine, 220)}`;
+    this.state = result.ok ? "已拿到结果，正在推进…" : "这步出了点状况，正在查原因…";
     await this.render(true);
   }
   markAborted() {
@@ -494,35 +490,35 @@ ${truncate2(firstLine, 220)}`;
     ];
     if (this.request) {
       sections.push(
-        tgBold("\u601D\u8003"),
-        tgBlockquote(redactText(truncate2(this.request, 800), this.provider), true)
+        tgBold("思考"),
+        tgBlockquote(redactText(truncateAgentText(this.request, 800), this.provider), true)
       );
     }
     const statusHtml = [
       tgEscape(redactText(this.state, this.provider)),
       "",
       [
-        `\u6A21\u578B\uFF1A<code>${model}</code>`,
-        `token\uFF1A${tgEscape(usageTotal(this.usage!))}`
+        `模型：<code>${model}</code>`,
+        `token：${tgEscape(usageTotal(this.usage!))}`
       ].join(" | "),
       [
-        `\u8F6E\u6B21\uFF1A${this.step}/${this.maxSteps}`,
-        `\u5DE5\u4F5C\u533A\uFF1A${tgEscape(this.workspace.id)}`,
-        `\u8017\u65F6\uFF1A${tgEscape(elapsed(this.startedAt))}`
+        `轮次：${this.step}/${this.maxSteps}`,
+        `工作区：${tgEscape(this.workspace.id)}`,
+        `耗时：${tgEscape(elapsed(this.startedAt))}`
       ].join(" | ")
     ].join("\n");
     sections.push(
-      tgBold("\u72B6\u6001"),
+      tgBold("状态"),
       tgHtmlBlockquote(statusHtml, true)
     );
     if (this.latest) {
       sections.push(
-        tgBold("\u6700\u8FD1\u89C2\u5BDF"),
+        tgBold("最近观察"),
         tgBlockquote(redactText(this.latest, this.provider), true)
       );
     }
     if (this.observations.length) {
-      const header = this.toolCount > this.observations.length ? `\u5DE5\u5177\u8C03\u7528\uFF08\u6700\u8FD1 ${this.observations.length}/${this.toolCount}\uFF09` : `\u5DE5\u5177\u8C03\u7528\uFF08${this.toolCount}\uFF09`;
+      const header = this.toolCount > this.observations.length ? `工具调用（最近 ${this.observations.length}/${this.toolCount}）` : `工具调用（${this.toolCount}）`;
       sections.push(
         tgBold(header),
         tgBlockquote(redactText(this.observations.join("\n"), this.provider), true)
@@ -530,11 +526,11 @@ ${truncate2(firstLine, 220)}`;
     }
     if (this.plan?.items.length) {
       const planText = this.plan.items.map((item: any) => {
-        const mark = item.status === "completed" ? "\u2713" : item.status === "in_progress" ? "\u2192" : "\xB7";
+        const mark = item.status === "completed" ? "✓" : item.status === "in_progress" ? "→" : "\xB7";
         return `${mark} ${item.step}`;
       }).join("\n");
       sections.push(
-        tgBold("\u6267\u884C\u8BA1\u5212"),
+        tgBold("执行计划"),
         tgBlockquote(redactText(planText, this.provider), true)
       );
     }
@@ -550,55 +546,55 @@ ${truncate2(firstLine, 220)}`;
     this.usage = usage || this.usage;
     const model = tgEscape(redactText(this.provider!.model, this.provider!));
     const headerHtml = [
-      `\u6A21\u578B\uFF1A<code>${model}</code>`,
-      `token\uFF1A${tgEscape(usageTotal(this.usage!))}`,
-      `\u8017\u65F6\uFF1A${tgEscape(elapsed(this.startedAt))}`,
-      `\u5DE5\u4F5C\u533A\uFF1A${tgEscape(this.workspace.id)}`
+      `模型：<code>${model}</code>`,
+      `token：${tgEscape(usageTotal(this.usage!))}`,
+      `耗时：${tgEscape(elapsed(this.startedAt))}`,
+      `工作区：${tgEscape(this.workspace.id)}`
     ].join(" | ");
     const headerPlain = [
-      `\u6A21\u578B\uFF1A${this.provider!.model}`,
-      `token\uFF1A${usageTotal(this.usage!)}`,
-      `\u8017\u65F6\uFF1A${elapsed(this.startedAt)}`,
-      `\u5DE5\u4F5C\u533A\uFF1A${this.workspace.id}`
+      `模型：${this.provider!.model}`,
+      `token：${usageTotal(this.usage!)}`,
+      `耗时：${elapsed(this.startedAt)}`,
+      `工作区：${this.workspace.id}`
     ].join(" | ");
-    const answerText = redactText(answer.trim() || "\u5DF2\u7ED3\u675F\u672C\u8F6E\u4EFB\u52A1\u3002", this.provider);
+    const answerText = redactText(answer.trim() || "已结束本轮任务。", this.provider);
     const chunks = splitMarkdownText(answerText);
     const firstHtml = [
       headerHtml,
-      this.request ? `${tgBold("\u601D\u8003")}
+      this.request ? `${tgBold("思考")}
 ${tgBlockquote(redactText(this.request, this.provider), true)}` : "",
-      `${tgBold("\u56DE\u590D")}
+      `${tgBold("回复")}
 ${tgHtmlBlockquote(markdownToTelegramHtml(chunks[0]), true)}`
     ].join("\n");
     this.anchor = await safeEdit(this.anchor, firstHtml, {
       html: true,
       plainFallback: [
         headerPlain,
-        this.request ? `\u601D\u8003
+        this.request ? `思考
 ${this.request}` : "",
-        `\u56DE\u590D
+        `回复
 ${chunks[0]}`
       ].filter(Boolean).join("\n\n")
     });
     for (const chunk of chunks.slice(1)) {
       const html = [
         headerHtml,
-        `${tgBold("\u56DE\u590D")}
+        `${tgBold("回复")}
 ${tgHtmlBlockquote(markdownToTelegramHtml(chunk), true)}`
       ].join("\n");
       await safeReply(this.anchor, html, {
         html: true,
         plainFallback: `${headerPlain}
 
-\u56DE\u590D
+回复
 ${chunk}`
       });
     }
   }
   async fail(message: string) {
-    const prefix = this.aborted ? "\u4EFB\u52A1\u5DF2\u88AB\u4E2D\u65AD" : "\u672C\u8F6E\u6267\u884C\u51FA\u9519\u4E86";
-    const detail = this.aborted ? `${message}\n\n\u5DF2\u5B8C\u6210 ${this.toolCount} \u6B21\u5DE5\u5177\u8C03\u7528\uFF0C\u7ED3\u679C\u4FDD\u7559\u5728\u5BF9\u8BDD\u8BB0\u5FC6\u4E2D\u3002` : message;
-    await this.finish(`${prefix}\uFF1A${detail}`, this.usage);
+    const prefix = this.aborted ? "任务已被中断" : "本轮执行出错了";
+    const detail = this.aborted ? `${message}\n\n已完成 ${this.toolCount} 次工具调用，结果保留在对话记忆中。` : message;
+    await this.finish(`${prefix}：${detail}`, this.usage);
   }
 };
 async function buildReplyContext(msg: any, workspace: any) {
@@ -606,17 +602,17 @@ async function buildReplyContext(msg: any, workspace: any) {
 }
 function findCommand(commandLine: string) {
   const normalized = commandLine.trim();
-  return (0, import_pluginManager2.listCommands)().sort((left, right) => right.length - left.length).find((command) => normalized === command || normalized.startsWith(`${command} `)) || null;
+  return listCommands().sort((left, right) => right.length - left.length).find((command) => normalized === command || normalized.startsWith(`${command} `)) || null;
 }
 function stripCommandPrefix(commandLine: string) {
   const trimmed = commandLine.trim();
-  const matched = [...(0, import_pluginManager2.getPrefixes)()].sort((left, right) => right.length - left.length).find((prefix) => trimmed.startsWith(prefix));
+  const matched = [...sharedGetPrefixes()].sort((left, right) => right.length - left.length).find((prefix) => trimmed.startsWith(prefix));
   return matched ? trimmed.slice(matched.length).trim() : trimmed;
 }
 function cloneForCapture(msg: any, commandLine: string, outputs: any) {
   const clone = Object.create(Object.getPrototypeOf(msg));
   Object.assign(clone, msg);
-  const prefix = (0, import_pluginManager2.getPrefixes)()[0] || ".";
+  const prefix = sharedGetPrefixes()[0] || ".";
   Object.defineProperty(clone, "message", { value: `${prefix}${commandLine}`, writable: true });
   Object.defineProperty(clone, "text", { value: `${prefix}${commandLine}`, writable: true });
   const capture = async (payload: any) => {
@@ -650,10 +646,10 @@ async function wait(ms: number) {
 async function dispatchPluginCaptured(msg: any, commandLine: string) {
   const normalized = stripCommandPrefix(commandLine);
   const command = findCommand(normalized);
-  if (!command) throw new Error(`\u672A\u77E5 TeleBox \u63D2\u4EF6\u547D\u4EE4\uFF1A${normalized}`);
+  if (!command) throw new Error(`未知 TeleBox 插件命令：${normalized}`);
   const outputs: string[] = [];
   const captured = cloneForCapture(msg, normalized, outputs);
-  await (0, import_pluginManager2.dealCommandPluginWithMessage)({ cmd: command, msg: captured, trigger: msg });
+  await dealCommandPluginWithMessage({ cmd: command, msg: captured, trigger: msg });
   await wait(800);
   if (looksPending(outputs.join("\n"))) await wait(5e3);
   return outputs.filter((value, index) => index === 0 || value !== outputs[index - 1]).join("\n\n").trim();
@@ -671,13 +667,13 @@ async function showHtmlMessage(msg: any, html: any, plainFallback: any = void 0)
   await safeEdit(msg, html, { html: true, plainFallback: plain });
 }
 async function showPreformattedMessage(msg: any, title: string, content: any) {
-  const chunks = splitLongText(content || "\uFF08\u7A7A\uFF09", 3e3);
+  const chunks = splitLongText(content || "（空）", 3e3);
   let anchor = await safeEdit(
     msg,
     `${tgBold(title)}
-<pre>${tgEscape(chunks[0] || "\uFF08\u7A7A\uFF09")}</pre>`,
+<pre>${tgEscape(chunks[0] || "（空）")}</pre>`,
     { html: true, plainFallback: `${title}
-${chunks[0] || "\uFF08\u7A7A\uFF09"}` }
+${chunks[0] || "（空）"}` }
   );
   for (const chunk of chunks.slice(1)) {
     anchor = await safeReply(anchor, `<pre>${tgEscape(chunk)}</pre>`, {
@@ -711,7 +707,7 @@ export {
   renderSharedAiIcon,
   toolLabel,
   summarizeArgs,
-  truncate2,
+  truncateAgentText,
   usageTotal,
   elapsed,
   findCommand,

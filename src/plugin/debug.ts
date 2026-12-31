@@ -2,7 +2,7 @@ import { Plugin } from "@utils/pluginBase";
 import { getGlobalClient } from "@utils/runtimeManager";
 import { Api, TelegramClient } from "teleproto";
 import { safeGetMessages, safeGetReplyMessage } from "@utils/safeGetMessages";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { CustomFile } from "teleproto/client/uploads";
 import { createDirectoryInTemp } from "@utils/pathHelpers";
 import * as fs from "fs";

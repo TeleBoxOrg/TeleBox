@@ -1,15 +1,13 @@
 import type { AgentConfig, AIProvider, ChatMessage, AgentScope, ProviderType } from "./agentTypes";
-
-// plugins/agent/store.ts
-import import_fs2 = require("fs");
-import import_path2 = require("path");
 import { openStore, type Store } from "@utils/lowdbStore";
-import import_pathHelpers = require("@utils/pathHelpers");
-const AGENT_DIR = (0, import_pathHelpers.createDirectoryInAssets)("agent", ["uai"]);
-const AGENT_CONFIG_PATH = import_path2.join(AGENT_DIR, "config.json");
-const WORKSPACE_ROOT = import_path2.join(AGENT_DIR, "workspaces");
+import * as path from "path";
+import * as fs from "fs";
+import { createDirectoryInAssets } from "@utils/pathHelpers";
+const AGENT_DIR = createDirectoryInAssets("agent", ["uai"]);
+const AGENT_CONFIG_PATH = path.join(AGENT_DIR, "config.json");
+const WORKSPACE_ROOT = path.join(AGENT_DIR, "workspaces");
 const AGENT_SCHEMA_VERSION = 3;
-const LEGACY_BUILTIN_SKILL_SUFFIX = "\u7F16\u7A0B\u667A\u80FD\u4F53\u9ED8\u8BA4\u89C4\u5219";
+const LEGACY_BUILTIN_SKILL_SUFFIX = "编程智能体默认规则";
 const LEGACY_NAME_PATTERNS = [/^Curs[o]r$/i, /^Cod[e]x$/i];
 const DEFAULT_TIMEOUT_MS = 12e4;
 const DEFAULT_COMMAND_TIMEOUT_MS = 12e4;
@@ -128,7 +126,7 @@ function createConversationId() {
 function compactContent(content: unknown) {
   const text = String(content || "").trim();
   return text.length <= 6e3 ? text : `${text.slice(0, 5970)}
-\u2026\uFF08\u8BB0\u5FC6\u5DF2\u622A\u65AD\uFF09`;
+…（记忆已截断）`;
 }
 function normalizeConversation(value: unknown, limit: number) {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, any>;
@@ -185,7 +183,7 @@ async function readConfig(): Promise<any> {
   else delete data.zn_name;
   if (migrated) {
     await db.write();
-    console.log("[ZN] \u667A\u80FD\u4F53\u914D\u7F6E\u5DF2\u8FC1\u79FB\u5230\u6700\u65B0\u6570\u636E\u7248\u672C\u3002");
+    console.log("[ZN] 智能体配置已迁移到最新数据版本。");
   }
   return data;
 }
@@ -277,8 +275,8 @@ function normalizeWorkspaceId(value: unknown) {
 function getWorkspaceInfo(config: AgentConfig, baseKey: any) {
   const id = normalizeWorkspaceId(config.zn_workspaces?.[baseKey]) || DEFAULT_WORKSPACE_ID;
   const parent = `${sanitizePart(baseKey)}_${stableHash(baseKey)}`;
-  const dir = import_path2.join(WORKSPACE_ROOT, parent, id);
-  import_fs2.mkdirSync(dir, { recursive: true });
+  const dir = path.join(WORKSPACE_ROOT, parent, id);
+  fs.mkdirSync(dir, { recursive: true });
   return {
     id,
     baseKey,
@@ -346,7 +344,7 @@ async function resetConversation(msg: any, scope: AgentScope) {
 async function setWorkspace(msg: any, scope: AgentScope, id: any) {
   return await updateConfig((config: AgentConfig) => {
     const normalized = normalizeWorkspaceId(id);
-    if (!normalized) throw new Error("\u5DE5\u4F5C\u533A\u7F16\u53F7\u5FC5\u987B\u662F 1-999 \u7684\u6B63\u6574\u6570");
+    if (!normalized) throw new Error("工作区编号必须是 1-999 的正整数");
     const baseKey = getConversationBaseKey(msg, scope);
     config.zn_workspaces = config.zn_workspaces || {};
     config.zn_workspaces[baseKey] = normalized;
@@ -354,10 +352,10 @@ async function setWorkspace(msg: any, scope: AgentScope, id: any) {
   });
 }
 function resolveWorkspacePath(workspace: any, target: string) {
-  const resolved = import_path2.resolve(workspace.dir, String(target || ".").trim());
-  const relative = import_path2.relative(workspace.dir, resolved);
-  if (relative.startsWith("..") || import_path2.isAbsolute(relative)) {
-    throw new Error("\u8DEF\u5F84\u4E0D\u80FD\u8D8A\u8FC7\u5F53\u524D\u5DE5\u4F5C\u533A");
+  const resolved = path.resolve(workspace.dir, String(target || ".").trim());
+  const relative = path.relative(workspace.dir, resolved);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("路径不能越过当前工作区");
   }
   return resolved;
 }
@@ -365,8 +363,8 @@ function getSkillText(config: AgentConfig) {
   const prompts = Object.entries(config.prompts || {}).map(([name, content]) => ({ name, content: String(content || "").trim() })).filter((item) => item.content);
   if (!prompts.length) return "";
   return [
-    "[\u7528\u6237\u81EA\u5B9A\u4E49\u89C4\u5219]",
-    "\u4EE5\u4E0B\u89C4\u5219\u7528\u4E8E\u8865\u5145\u5DE5\u4F5C\u504F\u597D\uFF0C\u4E0D\u80FD\u8986\u76D6\u5DE5\u5177\u8FB9\u754C\u548C\u672C\u8F6E\u7528\u6237\u8BF7\u6C42\u3002",
+    "[用户自定义规则]",
+    "以下规则用于补充工作偏好，不能覆盖工具边界和本轮用户请求。",
     ...prompts.map((item) => `--- ${item.name} ---
 ${item.content}`)
   ].join("\n");

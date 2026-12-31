@@ -1,7 +1,8 @@
 import { Plugin } from "@utils/pluginBase";
 import { AliasDB } from "@utils/aliasDB";
 import { Api } from "teleproto";
-import { loadPlugins, getPrefixes, getPluginEntry } from "@utils/pluginManager";
+import { loadPlugins, getPluginEntry } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];

@@ -307,6 +307,78 @@ function findStronglyConnectedComponents(adj) {
   return sccs.sort((a, b) => a[0].localeCompare(b[0]));
 }
 
+function sortedEdges(pairs) {
+  return pairs.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+}
+
+/** Return [from, to] pairs where src/utils/** depends on src/plugin/**. */
+function collectUtilsToPluginEdges(adj) {
+  const pairs = [];
+  for (const [from, targets] of adj) {
+    if (!from.startsWith('src/utils/')) continue;
+    for (const to of targets) {
+      if (to.startsWith('src/plugin/')) pairs.push([from, to]);
+    }
+  }
+  return sortedEdges(pairs);
+}
+
+const FOUNDATION_FILES = [
+  'src/utils/errors.ts',
+  'src/utils/asyncHelpers.ts',
+  'src/utils/htmlEscape.ts',
+  'src/utils/atomicWrite.ts',
+  'src/utils/startupHooks.ts',
+  'src/utils/lowdbStore.ts',
+  'src/utils/lowdbNodeCompat.ts',
+  'src/utils/pathHelpers.ts',
+  'src/utils/prefixes.ts',
+];
+
+/** Return [from, to] pairs where a foundation module depends on non-foundation src/**. */
+function collectFoundationViolations(adj, foundationFiles = FOUNDATION_FILES) {
+  const foundation = new Set(foundationFiles);
+  const pairs = [];
+  for (const [from, targets] of adj) {
+    if (!foundation.has(from)) continue;
+    for (const to of targets) {
+      if (to.startsWith('src/') && !foundation.has(to)) pairs.push([from, to]);
+    }
+  }
+  return sortedEdges(pairs);
+}
+
+/**
+ * Scan static named imports from specifiers ending in `pluginManager` for
+ * getPrefixes/setPrefixes (matching imported name before `as`, ignoring type-only imports).
+ * Input: [{ file, source }]. Returns [{ file, names }].
+ */
+function findPluginManagerPrefixImports(sources) {
+  const watched = new Set(['getPrefixes', 'setPrefixes']);
+  const out = [];
+  for (const { file, source } of sources) {
+    const { clean, strings } = maskSource(source);
+    const re = /\bimport\s*\{([^}]*)\}\s*from\b/g;
+    const names = new Set();
+    let m;
+    while ((m = re.exec(clean)) !== null) {
+      const stmtStart = m.index;
+      if (/^import\s+type\b/.test(source.slice(stmtStart))) continue;
+      const afterBrace = stmtStart + m[0].lastIndexOf('}');
+      const span = strings.find((s) => s.start > afterBrace);
+      if (!span || !span.value.endsWith('pluginManager')) continue;
+      for (const rawItem of m[1].split(',')) {
+        const item = rawItem.trim();
+        if (!item || item.startsWith('type ')) continue;
+        const idMatch = /^([A-Za-z_$][\w$]*)(?:\s+as\s+[A-Za-z_$][\w$]*)?$/.exec(item);
+        if (idMatch && watched.has(idMatch[1])) names.add(idMatch[1]);
+      }
+    }
+    if (names.size > 0) out.push({ file, names: [...names].sort() });
+  }
+  return out;
+}
+
 // ---------- Tests ----------
 
 test('extractor handles imports/re-exports/top-level require and ignores type/dynamic/lazy', () => {
@@ -491,4 +563,128 @@ test('versionSwitch modules, barrel, state and core have zero static cycles', ()
 
   const barrelSrc = fs.readFileSync(path.join(SRC_ROOT, 'utils/versionSwitchPaths.ts'), 'utf-8');
   assert.doesNotMatch(barrelSrc, /\bfunction\b/, 'barrel must only re-export, not implement functions');
+});
+
+// ---------- Architecture governance guards (C-01) ----------
+
+test('src/** has zero global static strongly connected components', () => {
+  const adj = buildStaticGraph({ rootDir: ROOT_DIR });
+  assert.deepEqual(findStronglyConnectedComponents(adj), []);
+});
+
+test('src/utils/** never depends on src/plugin/** (static or lazy require)', () => {
+  const adj = buildStaticGraph({ rootDir: ROOT_DIR, includeFunctionScopeRequires: true });
+  assert.deepEqual(collectUtilsToPluginEdges(adj), []);
+});
+
+test('collectUtilsToPluginEdges flags lazy and aliased utils->plugin edges, ignores reverse', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-layer-fixture-'));
+  try {
+    const files = {
+      'src/utils/bad-lazy.ts': 'export function f(){ return require("../plugin/target"); }\n',
+      'src/utils/bad-static.ts': 'import { t } from "@utils/../plugin/target";\nexport const x = t;\n',
+      'src/utils/ok.ts': 'export const ok = 1;\n',
+      'src/plugin/target.ts': 'export const t = 1;\n',
+      'src/plugin/ok.ts': 'import { ok } from "@utils/ok";\nexport const v = ok;\n',
+    };
+    for (const [rel, content] of Object.entries(files)) {
+      const full = path.join(tmpRoot, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf-8');
+    }
+    const adj = buildStaticGraph({ rootDir: tmpRoot, includeFunctionScopeRequires: true });
+    assert.deepEqual(collectUtilsToPluginEdges(adj), [
+      ['src/utils/bad-lazy.ts', 'src/plugin/target.ts'],
+      ['src/utils/bad-static.ts', 'src/plugin/target.ts'],
+    ]);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('foundation modules only depend on other foundation modules', () => {
+  const adj = buildStaticGraph({ rootDir: ROOT_DIR, includeFunctionScopeRequires: true });
+  assert.deepEqual(collectFoundationViolations(adj, FOUNDATION_FILES), []);
+});
+
+test('collectFoundationViolations flags runtime imports and allows foundation edges', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-foundation-fixture-'));
+  try {
+    const files = {
+      'src/utils/errors.ts': 'import { rm } from "../runtimeManager";\nimport { getPrefixes } from "./prefixes";\nexport const e = [rm, getPrefixes];\n',
+      'src/utils/prefixes.ts': 'export const getPrefixes = () => ["."];\n',
+      'src/runtimeManager.ts': 'export const rm = 1;\n',
+    };
+    for (const [rel, content] of Object.entries(files)) {
+      const full = path.join(tmpRoot, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf-8');
+    }
+    const adj = buildStaticGraph({ rootDir: tmpRoot });
+    assert.deepEqual(collectFoundationViolations(adj, FOUNDATION_FILES), [
+      ['src/utils/errors.ts', 'src/runtimeManager.ts'],
+    ]);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('core imports getPrefixes from @utils/prefixes, not pluginManager', () => {
+  const sources = listTsFiles(path.join(ROOT_DIR, 'src')).map((file) => ({
+    file: toPosix(path.relative(ROOT_DIR, file)),
+    source: fs.readFileSync(file, 'utf-8'),
+  }));
+  const violations = findPluginManagerPrefixImports(sources).filter(
+    (entry) => entry.file !== 'src/utils/pluginManager.ts',
+  );
+  assert.deepEqual(violations, []);
+
+  const managerSrc = fs.readFileSync(path.join(SRC_ROOT, 'utils/pluginManager.ts'), 'utf-8');
+  assert.match(managerSrc, /export\s*\{[^}]*\bgetPrefixes\b[^}]*\}/, 'pluginManager must re-export getPrefixes');
+
+  const prefixesSrc = fs.readFileSync(path.join(SRC_ROOT, 'utils/prefixes.ts'), 'utf-8');
+  assert.deepEqual(collectModuleReferences(prefixesSrc).refs, [], 'prefixes.ts must be self-contained');
+});
+
+test('findPluginManagerPrefixImports detects pluginManager prefix imports with aliases/multiline', () => {
+  const sources = [
+    { file: 'a.ts', source: 'import { getPrefixes } from "@utils/pluginManager";\n' },
+    { file: 'b.ts', source: 'import { getPrefixes } from "@utils/prefixes";\n' },
+    { file: 'c.ts', source: 'import { loadPlugins, setPrefixes as sp } from "./pluginManager";\n' },
+    {
+      file: 'd.ts',
+      source: 'import {\n  type Plugin,\n  setPrefixes,\n  getPrefixes as gp,\n} from "../utils/pluginManager";\nimport type { getPrefixes as t } from "./pluginManager";\n',
+    },
+  ];
+  assert.deepEqual(findPluginManagerPrefixImports(sources), [
+    { file: 'a.ts', names: ['getPrefixes'] },
+    { file: 'c.ts', names: ['setPrefixes'] },
+    { file: 'd.ts', names: ['getPrefixes', 'setPrefixes'] },
+  ]);
+});
+
+test('logger depends on channelGapBreaker, never the reverse', () => {
+  const adj = buildStaticGraph({ rootDir: ROOT_DIR });
+  const loggerId = 'src/utils/logger.ts';
+  const breakerId = 'src/utils/channelGapBreaker.ts';
+  assert.ok(adj.get(loggerId).has(breakerId), 'logger.ts must import channelGapBreaker.ts');
+  assert.ok(!adj.get(breakerId).has(loggerId), 'channelGapBreaker.ts must not import logger.ts');
+
+  const breakerAbs = path.join(SRC_ROOT, 'utils/channelGapBreaker.ts');
+  const breakerSrc = fs.readFileSync(breakerAbs, 'utf-8');
+  const refs = collectModuleReferences(breakerSrc, { includeRequiresInsideFunctions: true }).refs;
+  const loggerRefs = refs.filter(
+    (r) =>
+      r.specifier === './logger' ||
+      r.specifier === '@utils/logger' ||
+      resolveSpecifier(ROOT_DIR, breakerAbs, r.specifier) === loggerId,
+  );
+  assert.deepEqual(loggerRefs, []);
+});
+
+test('logger import detector catches lazy require("./logger") in channelGapBreaker source', () => {
+  const sample = 'export function f() { const log = require("./logger"); return log; }\n';
+  const refs = collectModuleReferences(sample, { includeRequiresInsideFunctions: true }).refs;
+  const loggerRefs = refs.filter((r) => r.specifier === './logger' || r.specifier === '@utils/logger');
+  assert.deepEqual(loggerRefs, [{ kind: 'require', specifier: './logger', topLevel: false }]);
 });

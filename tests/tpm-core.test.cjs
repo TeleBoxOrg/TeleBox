@@ -816,3 +816,130 @@ test('fetchWithRetry (cli mode) rethrows after MAX_RETRIES+1 retryable attempts'
   assert.equal(call, MAX_RETRIES + 1);
   assert.equal(sleeps.length, MAX_RETRIES);
 });
+
+// ---------- pluginFiles: writePluginFile ----------
+
+const { writePluginFile } = require('../src/utils/tpm/pluginFiles.ts');
+
+function assertNoTmpFiles(dir) {
+  const entries = fs.readdirSync(dir, { recursive: true });
+  assert.deepEqual(entries.filter((name) => String(name).endsWith('.tmp')), []);
+}
+
+test('writePluginFile writes a new file when none exists without backups', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-tpm-write-new-'));
+  try {
+    const pluginsDir = path.join(tmpDir, 'plugins');
+    const backupDir = path.join(tmpDir, 'plugin_backups');
+    const content = 'export default { name: "fresh" };\n';
+
+    const result = writePluginFile({
+      pluginName: 'freshPlugin',
+      pluginsDir,
+      content,
+      backupDir,
+    });
+
+    const expectedPath = path.join(pluginsDir, 'freshPlugin.ts');
+    assert.equal(result.filePath, expectedPath);
+    assert.equal(result.backupPath, undefined);
+    assert.equal(result.removedLegacyBackupPath, undefined);
+    assert.equal(fs.readFileSync(expectedPath, 'utf-8'), content);
+    // Backup directory is only created when a backup is actually needed.
+    assert.equal(fs.existsSync(backupDir), false);
+    assertNoTmpFiles(tmpDir);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('writePluginFile backs up existing file to explicit backupDir (.ts.bak) and removes legacy backup', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-tpm-write-bak-'));
+  try {
+    const pluginsDir = path.join(tmpDir, 'plugins');
+    const backupDir = path.join(tmpDir, 'explicit_backups');
+    fs.mkdirSync(pluginsDir, { recursive: true });
+
+    const filePath = path.join(pluginsDir, 'demo.ts');
+    const legacyPath = path.join(pluginsDir, 'demo.ts.backup');
+    fs.writeFileSync(filePath, 'old plugin source', 'utf-8');
+    fs.writeFileSync(legacyPath, 'legacy backup source', 'utf-8');
+
+    const result = writePluginFile({
+      pluginName: 'demo',
+      pluginsDir,
+      content: 'new plugin source',
+      backupDir,
+      cleanupLegacyBackup: true,
+    });
+
+    assert.equal(result.filePath, filePath);
+    assert.equal(typeof result.backupPath, 'string');
+    assert.equal(path.dirname(result.backupPath), backupDir);
+    assert.match(
+      path.basename(result.backupPath),
+      /^demo_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.ts\.bak$/,
+    );
+    assert.equal(fs.readFileSync(result.backupPath, 'utf-8'), 'old plugin source');
+    assert.equal(fs.readFileSync(filePath, 'utf-8'), 'new plugin source');
+
+    assert.equal(result.removedLegacyBackupPath, legacyPath);
+    assert.equal(fs.existsSync(legacyPath), false);
+    assertNoTmpFiles(tmpDir);
+
+    // cleanupLegacyBackup when no legacy backup exists is a no-op.
+    const second = writePluginFile({
+      pluginName: 'demo',
+      pluginsDir,
+      content: 'third source',
+      backupDir,
+      cleanupLegacyBackup: true,
+    });
+    assert.equal(second.removedLegacyBackupPath, undefined);
+    assert.equal(fs.readFileSync(filePath, 'utf-8'), 'third source');
+    assertNoTmpFiles(tmpDir);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('writePluginFile with backupSuffix ".ts" and default cleanup keeps legacy backup intact', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-tpm-write-ts-'));
+  try {
+    const pluginsDir = path.join(tmpDir, 'plugins');
+    const backupDir = path.join(tmpDir, 'backups');
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.mkdirSync(backupDir, { recursive: true });
+
+    const filePath = path.join(pluginsDir, 'upd.ts');
+    const legacyPath = path.join(pluginsDir, 'upd.ts.backup');
+    fs.writeFileSync(filePath, 'version 1', 'utf-8');
+    fs.writeFileSync(legacyPath, 'legacy copy', 'utf-8');
+
+    const result = writePluginFile({
+      pluginName: 'upd',
+      pluginsDir,
+      content: 'version 2',
+      backupSuffix: '.ts',
+      backupDir,
+    });
+
+    assert.equal(result.filePath, filePath);
+    assert.equal(typeof result.backupPath, 'string');
+    assert.equal(path.dirname(result.backupPath), backupDir);
+    assert.equal(result.backupPath.endsWith('.ts'), true);
+    assert.equal(result.backupPath.endsWith('.ts.bak'), false);
+    assert.match(
+      path.basename(result.backupPath),
+      /^upd_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.ts$/,
+    );
+    assert.equal(fs.readFileSync(result.backupPath, 'utf-8'), 'version 1');
+    assert.equal(fs.readFileSync(filePath, 'utf-8'), 'version 2');
+
+    assert.equal(result.removedLegacyBackupPath, undefined);
+    assert.equal(fs.readFileSync(legacyPath, 'utf-8'), 'legacy copy');
+    assertNoTmpFiles(tmpDir);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

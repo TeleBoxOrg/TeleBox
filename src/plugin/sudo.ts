@@ -1,5 +1,5 @@
 import { Plugin } from "@utils/pluginBase";
-import { getPrefixes } from "@utils/pluginManager";
+import { getPrefixes } from "@utils/prefixes";
 import { Api } from "teleproto";
 import { SudoDB } from "@utils/sudoDB";
 import { sleep } from "teleproto/Helpers";
