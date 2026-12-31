@@ -13,6 +13,7 @@ import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { getApiConfig } from "./apiConfig";
 import { readAppName } from "./teleboxInfoHelper";
+import { sleep } from "@utils/asyncHelpers";
 import {
   loadSwitchState,
   saveSwitchState,
@@ -61,10 +62,6 @@ async function pollForSecret(kind: string): Promise<string> {
   }
 
   throw new Error(`Timed out waiting for ${kind} (${MAX_POLL_MS / 1000}s)`);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }
 
 export async function loginForSwitch(): Promise<void> {

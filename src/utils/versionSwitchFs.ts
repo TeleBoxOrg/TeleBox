@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { mergeJsonConfig, type MatchedPlugin } from "./versionSwitchCore";
+import { atomicWriteFile } from "@utils/atomicWrite";
 
 export interface InstalledPluginJournalEntry {
   name: string;
@@ -44,10 +45,7 @@ function ensureRegularTree(root: string): void {
 }
 
 function atomicWrite(file: string, content: string | Buffer, mode?: number): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.switch-${process.pid}-${Date.now()}.tmp`;
-  fs.writeFileSync(temporary, content, mode === undefined ? undefined : { mode });
-  fs.renameSync(temporary, file);
+  atomicWriteFile(file, content, mode === undefined ? undefined : { mode });
 }
 
 function atomicCopy(source: string, target: string): void {

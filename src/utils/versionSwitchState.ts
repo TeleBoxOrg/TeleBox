@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import type { TeleBoxVersion } from "./versionSwitchCore";
+import { atomicWriteFile } from "@utils/atomicWrite";
 export type { TeleBoxVersion };
 
 export interface NativeSessionSelection {
@@ -53,11 +54,7 @@ function stateFile(home: string): string {
 }
 
 function atomicWrite(file: string, content: string, mode = 0o600): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(temporary, content, { mode });
-  fs.renameSync(temporary, file);
-  fs.chmodSync(file, mode);
+  atomicWriteFile(file, content, { mode, dirMode: 0o700 });
 }
 
 export function createDefaultSwitchState(): VersionSwitchState {

@@ -7,6 +7,7 @@ import { serializeLeechMessage } from "./messageSerializer";
 import { StructuredLeechLogger, createLeechActionId } from "./structuredLogger";
 import { resolveLeechTarget } from "./targetResolver";
 import type { LeechChatIdentity, LeechJobSummary, LeechRunOptions, LeechStats } from "./types";
+import { throwIfAborted as sharedThrowIfAborted } from "@utils/asyncHelpers";
 
 export interface LeechRunResult {
   actionId: string;
@@ -18,16 +19,8 @@ export interface LeechRunResult {
   stoppedReason: string;
 }
 
-function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  if (typeof reason === "string") return new Error(reason);
-  return new Error("Leech operation aborted");
-}
-
 function throwIfAborted(lifecycle?: GenerationContext): void {
-  if (lifecycle?.signal.aborted) {
-    throw abortError(lifecycle.signal.reason);
-  }
+  sharedThrowIfAborted(lifecycle, "Leech operation aborted");
 }
 
 function errorMessage(error: unknown): string {

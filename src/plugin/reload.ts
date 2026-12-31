@@ -11,6 +11,7 @@ import { promisify } from "util";
 import { getCurrentGenerationContext } from "@utils/runtimeManager";
 import { reloadRuntime } from "@utils/runtimeManager";
 import { htmlEscape } from "@utils/htmlEscape";
+import { sleep } from "@utils/asyncHelpers";
 import {
   normalizeDeletePeer,
   restoreInputPeer,
@@ -90,10 +91,6 @@ function resolvePersistableChatId(msg: Api.Message, result?: Api.Message | boole
   // last resort: plain string of chatId
   if (msg.chatId != null) return String(msg.chatId);
   return "";
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }
 
 /**

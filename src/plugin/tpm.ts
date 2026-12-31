@@ -11,7 +11,7 @@ import { safeGetReplyMessage } from "@utils/safeGetMessages";
 import { openStore, type Store } from "@utils/lowdbStore";
 import { getPrefixes } from "@utils/pluginManager";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
-import { htmlEscape } from "@utils/htmlEscape";
+import { codeTag, htmlEscape } from "@utils/htmlEscape";
 import { createHash } from "crypto";
 import {
   sendOrEditMessage,
@@ -158,10 +158,6 @@ class EntityManager {
   hasReachedLimit(): boolean {
     return this.count >= this.LIMIT;
   }
-}
-
-function codeTag(value: string): string {
-  return `<code>${htmlEscape(value)}</code>`;
 }
 
 function hashPluginContent(content: string): string {

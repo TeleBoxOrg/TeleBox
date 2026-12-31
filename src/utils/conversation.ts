@@ -7,6 +7,10 @@ import {
   tryGetCurrentGenerationContext,
 } from "./runtimeManager";
 import type { GenerationContext } from "./generationContext";
+import {
+  abortError as sharedAbortError,
+  getAbortedSignal,
+} from "@utils/asyncHelpers";
 
 type ConversationCancellationOptions = {
   signal?: AbortSignal;
@@ -22,14 +26,8 @@ type ResolvedConversationOptions = Required<Pick<ConversationOptions, "timeout">
   signals: AbortSignal[];
 };
 
-function getAbortedSignal(signals: AbortSignal[]): AbortSignal | undefined {
-  return signals.find((signal) => signal.aborted);
-}
-
 function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  if (typeof reason === "string") return new Error(reason);
-  return new Error("Conversation wait aborted");
+  return sharedAbortError(reason, "Conversation wait aborted");
 }
 
 function throwIfAborted(signals: AbortSignal[]): void {

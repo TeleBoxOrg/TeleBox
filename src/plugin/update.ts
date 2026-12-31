@@ -5,6 +5,7 @@ import { promisify } from "util";
 import { Api } from "teleproto";
 import { npm_install_project_dependencies } from "@utils/npm_install";
 import { getGlobalClient } from "@utils/runtimeManager";
+import { getErrorMessage } from "@utils/errors";
 import { readDisplayVersion } from "@utils/teleboxInfoHelper";
 import { executeExit, ensureStatusMessage } from "./reload";
 import { updateAllPlugins } from "./tpm";
@@ -182,12 +183,6 @@ async function findMainBranch(): Promise<{ remote: string; branch: string } | nu
   }
 
   return null;
-}
-
-function getErrorMessage(error: any): string {
-  if (!error) return "未知错误";
-  const errObj = error as Record<string, unknown>;
-  return (errObj.stderr as string) || (errObj.message as string) || String(error);
 }
 
 // ── Version check ──────────────────────────────────────────────────────

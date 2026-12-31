@@ -6,13 +6,12 @@
 import fs from "fs";
 import path from "path";
 import { openStore, type Store } from "@utils/lowdbStore";
-import { createDirectoryInAssets } from "@utils/pathHelpers";
+import { createDirectoryInAssets, writeEnvKey } from "@utils/pathHelpers";
 import {
   getPrefixes,
   setPrefixes,
   loadPlugins,
 } from "@utils/pluginManager";
-import { logger } from "@utils/logger";
 import {
   registerPanelSettings,
   unregisterPanelSettings,
@@ -33,27 +32,6 @@ const BUILTIN_IDS = [
   "env",
   "tpm",
 ] as const;
-
-function writeEnvKey(key: string, value: string): boolean {
-  try {
-    const envPath = path.join(process.cwd(), ".env");
-    let content = fs.existsSync(envPath)
-      ? fs.readFileSync(envPath, "utf-8")
-      : "";
-    const line = `${key}="${value.replace(/"/g, '\\"')}"`;
-    const re = new RegExp(`^[ \\t]*${key}\\s*=.*$`, "m");
-    if (re.test(content)) content = content.replace(re, line);
-    else {
-      if (content && !content.endsWith("\n")) content += "\n";
-      content += line + "\n";
-    }
-    fs.writeFileSync(envPath, content, "utf-8");
-    return true;
-  } catch (e: unknown) {
-    logger.warn(`[panel] write .env ${key} failed`, e);
-    return false;
-  }
-}
 
 function registerPanelSelf(): void {
   registerPanelSettings({

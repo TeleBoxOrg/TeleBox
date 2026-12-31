@@ -6,6 +6,10 @@ import qr from "qrcode-terminal";
 import { storeStringSession } from "./apiConfig";
 import { isAuthKeyUnregisteredError, safeCheckAuthorization, safeGetMe } from "./authGuards";
 import type { GenerationContext } from "./generationContext";
+import {
+  abortError as sharedAbortError,
+  throwIfAborted as sharedThrowIfAborted,
+} from "@utils/asyncHelpers";
 
 /** Installs a process SIGINT guard that exits cleanly during interactive login.
  *  readline.createInterface captures stdin in raw mode and intercepts SIGINT
@@ -49,15 +53,11 @@ function closeReadlineInterface(): void {
 }
 
 function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  if (typeof reason === "string") return new Error(reason);
-  return new Error("Login operation aborted");
+  return sharedAbortError(reason, "Login operation aborted");
 }
 
 function throwIfAborted(lifecycle?: GenerationContext): void {
-  if (lifecycle?.signal.aborted) {
-    throw abortError(lifecycle.signal.reason);
-  }
+  sharedThrowIfAborted(lifecycle, "Login operation aborted");
 }
 
 // 获取用户输入的辅助函数

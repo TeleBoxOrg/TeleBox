@@ -13,6 +13,10 @@ import { getPrefixes } from "@utils/pluginManager";
 import type { GenerationContext } from "@utils/generationContext";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
 import { htmlEscape } from "@utils/htmlEscape";
+import {
+  abortError as sharedAbortError,
+  throwIfAborted as sharedThrowIfAborted,
+} from "@utils/asyncHelpers";
 
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];
@@ -151,15 +155,11 @@ function generateBackupName(): string {
 }
 
 function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  if (typeof reason === "string") return new Error(reason);
-  return new Error("Backup operation aborted");
+  return sharedAbortError(reason, "Backup operation aborted");
 }
 
 function throwIfAborted(lifecycle: GenerationContext): void {
-  if (lifecycle.signal.aborted) {
-    throw abortError(lifecycle.signal.reason);
-  }
+  sharedThrowIfAborted(lifecycle, "Backup operation aborted");
 }
 
 function trackChildProcess<T extends ChildProcess>(

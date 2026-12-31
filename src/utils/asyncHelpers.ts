@@ -10,6 +10,31 @@ export function sleep(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+export function abortError(
+  reason?: unknown,
+  fallbackMessage = "Operation aborted"
+): Error {
+  if (reason instanceof Error) return reason;
+  if (typeof reason === "string") return new Error(reason);
+  return new Error(fallbackMessage);
+}
+
+export function throwIfAborted(
+  source?: AbortSignal | { signal: AbortSignal } | null,
+  fallbackMessage = "Operation aborted"
+): void {
+  const signal = source instanceof AbortSignal ? source : source?.signal;
+  if (signal?.aborted) {
+    throw abortError(signal.reason, fallbackMessage);
+  }
+}
+
+export function getAbortedSignal(
+  signals: Array<AbortSignal | null | undefined>
+): AbortSignal | undefined {
+  return signals.find((signal) => signal?.aborted) ?? undefined;
+}
+
 /**
  * Race a promise against a wall-clock deadline.
  * Does NOT cancel the underlying work — pair with AbortSignal at call sites

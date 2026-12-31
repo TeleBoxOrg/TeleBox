@@ -6,6 +6,10 @@ import {
   tryGetCurrentGenerationContext,
 } from "./runtimeManager";
 import type { GenerationContext } from "./generationContext";
+import {
+  abortError as sharedAbortError,
+  throwIfAborted as sharedThrowIfAborted,
+} from "@utils/asyncHelpers";
 
 type EntityHelperCancellationContext = {
   signal?: AbortSignal;
@@ -16,11 +20,6 @@ type EntityHelperRetryOptions = EntityHelperCancellationContext & {
   maxRetries?: number;
 };
 
-function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  if (typeof reason === "string") return new Error(reason);
-  return new Error("Entity helper operation aborted");
-}
 
 function resolveCancellationContext(
   options?: EntityHelperCancellationContext
@@ -32,10 +31,12 @@ function resolveCancellationContext(
   };
 }
 
+function abortError(reason?: unknown): Error {
+  return sharedAbortError(reason, "Entity helper operation aborted");
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw abortError(signal.reason);
-  }
+  sharedThrowIfAborted(signal, "Entity helper operation aborted");
 }
 
 function isCurrentGeneration(lifecycle?: GenerationContext): boolean {

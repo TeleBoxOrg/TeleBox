@@ -18,7 +18,7 @@ import { sleep } from "teleproto/Helpers";
 import dayjs from "dayjs";
 import { safeGetReplyMessage } from "@utils/safeGetMessages";
 
-import { htmlEscape } from "@utils/htmlEscape";
+import { codeTag, htmlEscape } from "@utils/htmlEscape";
 
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];
@@ -31,10 +31,6 @@ const filePath = path.join(
   createDirectoryInAssets(`${pluginName}`),
   `${pluginName}_config.json`
 );
-
-function codeTag(value: any): string {
-  return `<code>${htmlEscape(value)}</code>`;
-}
 
 function attrEscape(value: any): string {
   return htmlEscape(value).replace(/'/g, "&#39;");

@@ -3,6 +3,7 @@ import { Plugin, type PluginRuntimeContext } from "@utils/pluginBase";
 import { Api } from "teleproto";
 import type { GenerationContext } from "@utils/generationContext";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
+import { abortError as sharedAbortError } from "@utils/asyncHelpers";
 
 
 function truncate(text: string, max = 3500) {
@@ -16,9 +17,7 @@ type ExecResult = {
 };
 
 function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  if (typeof reason === "string") return new Error(reason);
-  return new Error("Command aborted");
+  return sharedAbortError(reason, "Command aborted");
 }
 
 function parseCommand(command: string): { file: string; args: string[] } | null {

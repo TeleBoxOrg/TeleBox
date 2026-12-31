@@ -3,6 +3,7 @@ import fs from "fs";
 import { isValidPlugin, Plugin, type PanelSettingsAdapter } from "@utils/pluginBase";
 import { NewMessageEvent, NewMessage } from "teleproto/events";
 import { AliasDB } from "./aliasDB";
+import { isMessageNotModifiedError } from "@utils/errors";
 import { Api } from "teleproto";
 import { cronManager } from "./cronManager";
 import {
@@ -258,21 +259,6 @@ function getCommandFromMessage(
   if (/^[a-z0-9_]+$/i.test(cmd)) return cmd;
 
   return null;
-}
-
-function isMessageNotModifiedError(error: unknown): boolean {
-  if (!error) return false;
-  const err = error as {
-    errorMessage?: unknown;
-    message?: unknown;
-    name?: unknown;
-  };
-  if (err.errorMessage === "MESSAGE_NOT_MODIFIED") return true;
-  if (err.name === "MessageNotModifiedError") return true;
-  const text = `${typeof err.message === "string" ? err.message : ""} ${
-    typeof err.errorMessage === "string" ? err.errorMessage : ""
-  }`;
-  return /MESSAGE_NOT_MODIFIED|message (?:is )?not modified|message data is identical/i.test(text);
 }
 
 async function dealCommandPluginWithMessage(param: {

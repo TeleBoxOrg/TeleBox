@@ -20,3 +20,7 @@ export function htmlEscape(text: string | number | unknown): string {
     )[m] || m
   );
 }
+
+export function codeTag(value: unknown): string {
+  return `<code>${htmlEscape(value)}</code>`;
+}
