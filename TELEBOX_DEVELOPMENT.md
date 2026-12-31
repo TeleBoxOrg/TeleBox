@@ -195,8 +195,8 @@ const help_text = `⚙️ <b>[插件名]</b>
 telebox/
 ├── src/                    # 源代码目录
 │   ├── index.ts           # 程序入口
-│   ├── utils/             # 核心工具模块 (36个文件 + leech/ 子目录8文件)
-│   ├── plugin/            # 系统插件 (19个文件)
+│   ├── utils/             # 核心工具模块 (51个文件 + leech/ 8文件 + tpm/ 5文件 + panel/ 子目录)
+│   ├── plugin/            # 系统插件 (21个文件)
 │   └── hook/              # Hook系统 (patches/ + types/)
 ├── plugins/               # 用户插件目录 (124个插件，gitignored)
 ├── assets/                # 资源文件目录
@@ -251,7 +251,7 @@ run();
 
 #### 工具模块 (utils/)
 
-36个核心工具文件（+ `leech/` 子目录8文件 + `agent*.ts` 7文件 + `versionSwitch*.ts` 5文件）：
+51个核心工具文件（另含 `leech/` 子目录8文件、`tpm/` 子目录5文件、`panel/` 子目录；`agent*.ts` 8文件 + `versionSwitch*.ts` 8文件）：
 
 | 文件名 | 功能说明 |
 |--------|----------|
@@ -291,12 +291,22 @@ run();
 | `versionSwitchFs.ts` | 版本切换文件系统操作 |
 | `versionSwitchLogin.ts` | 版本切换登录处理 |
 | `versionSwitchState.ts` | 版本切换状态管理（`~/.telebox-switch/state.json`） |
+| `versionSwitchPaths.ts` | 版本切换仓库/目录路径解析与校验 |
+| `versionSwitchProgress.ts` | 版本切换进度跟踪与状态查询 |
+| `versionSwitchSessionConvert.ts` | 版本切换会话格式转换（teleproto ↔ mtcute） |
+| `atomicWrite.ts` | 原子文件写入（临时文件 + rename，防止半写损坏） |
+| `errors.ts` | 错误消息提取与 `MessageNotModifiedError` 判断 |
+| `tpm/` | TPM 共享核心（`localDb.ts` 本地数据库、`remoteIndex.ts` 远端索引、`sourceConfig.ts` 源配置、`urls.ts` URL 转换、`types.ts` 类型） |
+| `accessListDb.ts` | 管理员/白名单共享数据库（`sudo` / `sure` 复用） |
+| `accessListCommands.ts` | 管理员/白名单共享命令处理（增删查、群组名单） |
+| `startupHooks.ts` | 启动钩子注册与执行（解耦模块启动逻辑） |
+| `agentFormat.ts` | Agent 文本截断、HTML 剥离、媒体 MIME 识别与文件名清理共享助手 |
 
 **leech/ 子目录**（8文件）：`types.ts`, `json.ts`, `dateRange.ts`, `structuredLogger.ts`, `targetResolver.ts`, `messageSerializer.ts`, `leechDB.ts`, `leechService.ts`
 
 #### 系统插件 (plugin/)
 
-19个内置插件：
+21个内置插件：
 
 | 插件名 | 功能说明 |
 |--------|----------|
@@ -306,14 +316,16 @@ run();
 | `debug.ts` | 调试工具 |
 | `exec.ts` | 命令执行 |
 | `help.ts` | 帮助系统 |
+| `kitt.ts` | 定时/触发消息任务（匹配条件后自动执行命令） |
 | `leech.ts` | 消息搬运（多目标、日期范围、序列化） |
 | `loglevel.ts` | 日志级别动态调整 |
+| `memory.ts` | 内存健康监控、自动清理守护与系统状态查询 |
+| `panel.ts` | Panel 面板管理（开关、Bot Token、WebApp 地址、端口与管理员） |
 | `ping.ts` | 网络测试 |
 | `prefix.ts` | 前缀管理 |
 | `re.ts` | 消息复读 |
 | `reload.ts` | 热重载 |
 | `sendLog.ts` | 日志发送 |
-| `status.ts` | 系统状态（PM2、版本、内存、generation） |
 | `sudo.ts` | 权限管理 |
 | `sure.ts` | 确认操作 |
 | `switch.ts` | 版本切换（TeleBox ↔ Next） |
@@ -346,15 +358,16 @@ src/
 │   ├── postReloadMessage.ts  # reload 后状态消息（teleproto）
 │   ├── htmlEscape.ts
 │   ├── generationContext.ts
-│   ├── agent*.ts         # Agent AI 7文件
-│   ├── versionSwitch*.ts # 版本切换 5文件
+│   ├── agent*.ts         # Agent AI 7文件 + agentFormat.ts
+│   ├── versionSwitch*.ts # 版本切换 8文件
 │   ├── leech/            # 消息搬运 8文件
+│   ├── tpm/              # TPM 共享核心 5文件
 │   └── ...
-├── plugin/               # 系统插件 (19个文件)
+├── plugin/               # 系统插件 (21个文件)
 │   ├── help.ts
 │   ├── agent.ts
 │   ├── switch.ts
-│   ├── status.ts
+│   ├── memory.ts
 │   └── ...
 └── hook/                 # Hook系统
     ├── patches/
@@ -421,7 +434,7 @@ utils/* (工具模块)
   ├── cronManager → 定时任务
   ├── conversation → 对话管理（仅 teleproto）
   ├── agent*.ts → AI Agent 6模块 + barrel
-  ├── versionSwitch*.ts → 版本切换 5模块
+  ├── versionSwitch*.ts → 版本切换 8模块
   └── leech/ → 消息搬运 8模块
 ```
 
@@ -429,9 +442,15 @@ utils/* (工具模块)
 
 - **当前版本**: 0.2.9
 - **Node.js要求**: 24.x
-- **TypeScript版本**: ^5.9.2
-- **Telegram 库版本**: teleproto ^1.228.2
+- **TypeScript版本**: ^7.0.2
+- **Telegram 库版本**: teleproto ^1.236.0
 - **协议**: LGPL-2.1-only
+
+### 测试与类型检查
+
+- **类型检查**：`npm run typecheck`（等价于 `tsc --noEmit`）
+- **运行全部单元测试**：`npm test`（通过 `scripts/run-tsx.cjs` 加载 TypeScript 源码执行 `scripts/*.test.cjs` 与 `tests/*.test.cjs`）
+- **运行单个测试文件**：`node scripts/run-tsx.cjs --test tests/alias-cache.test.cjs`（可一次传入多个 `.test.cjs` 文件）
 
 ## 🔌 插件系统
 
@@ -694,7 +713,7 @@ cronTasks = {
 
 ## 📦 核心工具模块
 
-TeleBox提供了36个核心工具模块，位于 `src/utils/` 目录（另含 `leech/` 子目录8文件、`agent*.ts` 7文件、`versionSwitch*.ts` 5文件）。
+TeleBox核心工具模块位于 `src/utils/` 目录（51个顶层 `.ts` 文件，另含 `leech/` 子目录8文件、`tpm/` 子目录5文件与 `panel/` 子目录）。
 
 ### 插件管理器
 
@@ -1051,7 +1070,7 @@ TB_LISTENER_HANDLE_EDITED="sudo sure"
 
 ## 🔧 系统插件说明
 
-TeleBox内置19个系统插件，位于 `src/plugin/` 目录。
+TeleBox内置21个系统插件，位于 `src/plugin/` 目录。
 
 ### 基础功能插件
 
@@ -1132,19 +1151,19 @@ TeleBox内置19个系统插件，位于 `src/plugin/` 目录。
 
 ### 系统管理插件
 
-#### status - 系统状态
+#### memory - 内存守护与系统状态
 
-**文件**: `src/plugin/status.ts`
+**文件**: `src/plugin/memory.ts`
 
 **功能**：
-- 显示TeleBox运行状态（PM2 进程、版本、内存）
-- CPU、内存、磁盘使用情况
-- generation 上下文信息
-- 模板消息保存提示
+- 定时检查内存占用，偏高时自动清理（GC / 必要时优雅重载）
+- 查看内存健康状态与系统运行状态（CPU、内存、磁盘等）
 
 **命令**：
 ```
-.status         # 显示系统状态
+.memory health   # 查看内存健康状况
+.memory status   # 查看系统运行状态（亦支持 .status）
+.memory on|off   # 开关自动内存保护
 ```
 
 #### update - 更新管理
@@ -2265,7 +2284,7 @@ const caption = MessageFormatter.buildHtml([
    - 所有插件数据存储在 assets/插件名/ 目录下
 
 5. **插件数量**
-   - 系统插件：19个
+   - 系统插件：21个
    - 用户插件：124个
    - 总计143个插件
 

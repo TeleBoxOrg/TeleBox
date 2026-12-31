@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-31
+
+- **工具层整合**：抽取原子写、错误识别、HTML 转义、异步/中断等共享工具，统一调用方实现
+- **TPM 核心去重**：抽取插件源配置、远端索引与本地数据库共享逻辑至 `utils/tpm/`
+- **权限名单去重**：`sudo` / `sure` 复用共享名单存储与命令处理（`accessListDb` / `accessListCommands`）
+- **命令分发性能**：别名表改为按 mtime/写入版本失效的内存缓存，避免每条消息反复打开 SQLite
+- **运行时解耦**：插件通过启动钩子（`startupHooks`）注册启动回调，版本切换 / 面板等模块消除循环依赖
+- **依赖与构建清理**：补齐直接依赖声明、移除未使用包，`tsconfig` target/lib 升级至 ES2022
+- **测试与 CI**：新增 `npm test` / `npm run typecheck` 脚本与 GitHub Actions 工作流，补充纯函数模块单元测试
 
 ## 2026-07-17
 

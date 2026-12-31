@@ -6,7 +6,7 @@
 
 [![License](https://img.shields.io/badge/License-LGPL%202.1-blue.svg?style=for-the-badge)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-24.x-green.svg?style=for-the-badge&logo=node.js)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9.2-blue.svg?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7.0.2-blue.svg?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Version](https://img.shields.io/badge/Version-0.2.9-orange.svg?style=for-the-badge)](CHANGELOG.md)
 
 **稳定可靠的 Telegram UserBot 框架**
@@ -184,9 +184,9 @@ abstract class Plugin {
 | 领域 | 选型 | 版本 |
 |:----:|:----:|:----:|
 | 运行时 | Node.js | `24.x` |
-| 语言 | TypeScript | `^5.9.2` |
-| Telegram | Teleproto | `^1.228.2` |
-| 数据库 | better-sqlite3 · lowdb | `^12.2.0` · `^7.0.1` |
+| 语言 | TypeScript | `^7.0.2` |
+| Telegram | Teleproto | `^1.236.0` |
+| 数据库 | better-sqlite3 · lowdb | `^13.2.0` · `^8.0.2` |
 | 运行 | esbuild-register (自研) | 见 `scripts/run-tsx.cjs` |
 | HTTP / 图像 / 工具 | axios · sharp · lodash · cron | 见 `package.json` |
 
