@@ -7,3 +7,8 @@ Baseline commit: `5858a54` (main, 2026-12-31).
 - Audited against Next (`b6a994e`) and both plugin repos.
 - Added `docs/architecture/{README,DECISIONS,TASK_POOL,PROGRESS}.md`.
 - Verification: docs-only; branch `refactor/arch-governance` based on `origin/main`.
+
+## Round 1 — Architecture entropy reduction (governance campaign)
+- Branch `refactor/arch-governance` pushed to origin; PR: https://github.com/TeleBoxOrg/TeleBox/pull/141
+- Commits: docs architecture map/ADRs/task pool; `refactor(prefixes)` canonical `@utils/prefixes`; `test(architecture)` expanded guards (no-cycles expanded globally, utils→plugin forbidden, foundation layer, prefix ownership, logger direction); `refactor(tpm)` consolidated plugin backup/write into `@utils/tpm/pluginFiles`; `refactor(utils)` converged `asyncHelpers`/`htmlEscape`/`errors`/`errorHelpers` with Classic→Next shared surface; `fix(panel)` botService HTML escaping; `refactor(agent)` normalized compiled artifacts in agent modules.
+- Metrics: tsc 0, 172 unit tests pass (incl. new guard/escape tests), `tsc` ~2s, `npm test` ~13s. Plugin contract verified with all 128 catalog plugins staged.
