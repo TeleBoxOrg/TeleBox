@@ -30,10 +30,10 @@
     "glob": "^11.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@vitalets/google-translate-api": "^9.2.1",
     "archiver": "^8.0.0",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "better-sqlite3": "^13.2.0",
     "big-integer": "^1.6.52",
     "canvas": "^3.2.5",
@@ -43,9 +43,9 @@
     "dotenv": "^18.0.10",
     "esbuild": "^0.28.2",
     "https-proxy-agent": "^5.0.1",
-    "js-yaml": "^5.6.0",
+    "js-yaml": "^5.6.1",
     "lodash": "^4.17.21",
-    "lowdb": "^8.0.2",
+    "lowdb": "^8.0.3",
     "modern-gif": "^2.0.4",
     "opencc-js": "^1.4.2",
     "p-limit": "^7.3.3",
@@ -53,7 +53,7 @@
     "sharp": "^0.35.6",
     "ssh2": "^1.15.0",
     "telegraf": "^4.16.3",
-    "teleproto": "^1.236.0",
+    "teleproto": "^1.237.1",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^7.0.2"
   },
