@@ -380,6 +380,10 @@ export class SwitchProgressReporter {
           },
           this.home,
         );
+        try {
+          const now = new Date();
+          fs.utimesSync(switchInProgressLock(this.home), now, now);
+        } catch { /* lock may already be cleared */ }
       } catch (err) {
         console.warn(
           "[versionSwitch] heartbeat write failed:",
@@ -456,11 +460,13 @@ export class SwitchProgressReporter {
     this.stopHeartbeat();
     clearSwitchInProgress(this.home);
     const running = this.steps.find((s) => s.status === "running");
+    const shortDetail = message.length > 200 ? message.slice(0, 199) + "…" : message;
+    const footerMsg = message.length > 1800 ? message.slice(0, 1799) + "…" : message;
     if (running) {
       running.status = "fail";
-      running.detail = message;
+      running.detail = shortDetail;
     }
-    this.flush(`错误：${message}`);
+    this.flush(`错误：${footerMsg}`);
   }
 
   async done(extra?: string): Promise<void> {

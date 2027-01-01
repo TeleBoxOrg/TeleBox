@@ -14,6 +14,7 @@ import {
   loadSwitchState,
   saveSwitchState,
   DEFAULT_SWITCH_HOME,
+  type SwitchNotification,
   resolveExternalSessionPath,
   type TeleBoxVersion,
   type VersionSwitchState,
@@ -62,7 +63,7 @@ const PM2_NAMES: Record<TeleBoxVersion, string> = {
   mtcute: "telebox-next",
 };
 
-const READY_TIMEOUT_MS = 120_000;
+export const READY_TIMEOUT_MS = 180_000;
 const READY_POLL_MS = 2_000;
 
 /** Built into src/plugin — never install from plugin repo or migrate user copy. */
@@ -134,6 +135,21 @@ export function isTargetReady(
   } catch {
     return false;
   }
+}
+
+export function buildFailureNotification(opts: {
+  source: TeleBoxVersion;
+  reason: string;
+  restartSource: boolean;
+  originalNotification: { chatId: number; msgId: number } | null;
+}): SwitchNotification | null {
+  if (!opts.restartSource || !opts.originalNotification) return null;
+  return {
+    chatId: opts.originalNotification.chatId,
+    msgId: opts.originalNotification.msgId,
+    target: opts.source,
+    failureReason: opts.reason,
+  };
 }
 
 export function buildSwitchSummary(opts: {
@@ -830,7 +846,8 @@ async function main(): Promise<void> {
       }
     }
 
-    if (targetStarted || sourceStopped) {
+    const restartSource = targetStarted || sourceStopped;
+    if (restartSource) {
       try {
         pm2Stop(PM2_NAMES[target]);
       } catch (rollbackErr) {
@@ -862,20 +879,16 @@ async function main(): Promise<void> {
       failState.pendingTransaction = null;
       failState.pendingLogin = null;
       failState.stagedSecrets = {};
-      if (originalNotification) {
-        failState.pendingNotification = {
-          chatId: originalNotification.chatId,
-          msgId: originalNotification.msgId,
-          target: source,
-          failureReason: msg,
-        };
-      } else if (failState.pendingNotification) {
-        failState.pendingNotification = {
-          ...failState.pendingNotification,
-          target: source,
-          failureReason: msg,
-        };
-      }
+      failState.pendingNotification = buildFailureNotification({
+        source,
+        reason: msg,
+        restartSource,
+        originalNotification: originalNotification ?? (
+          failState.pendingNotification
+            ? { chatId: failState.pendingNotification.chatId, msgId: failState.pendingNotification.msgId }
+            : null
+        ),
+      });
       saveSwitchState(failState, DEFAULT_SWITCH_HOME);
     } catch (stateErr) {
       console.error("[controller] Failed to save failure state:", stateErr);

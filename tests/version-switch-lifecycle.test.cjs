@@ -501,12 +501,17 @@ test('SwitchProgressReporter heartbeat refreshes updatedAt and is cleaned up', a
     assert.equal(intervalMs, 10_000);
     assert.equal(unrefCalled, true);
 
-    // Backdate snapshot updatedAt then invoke heartbeat tick manually.
+    // Backdate snapshot updatedAt and lock mtime then invoke heartbeat tick manually.
     const snap = progressMod.readProgressSnapshot(home);
     progressMod.writeProgressSnapshot({ ...snap, updatedAt: Date.now() - 45_000 }, home);
+    const lockFile = path.join(home, 'in-progress.lock');
+    const oldLockDate = new Date(Date.now() - 5 * 60_000);
+    fs.utimesSync(lockFile, oldLockDate, oldLockDate);
+    const beforeMtime = fs.statSync(lockFile).mtimeMs;
     tickFn();
     const refreshed = progressMod.readProgressSnapshot(home);
     assert.ok(Date.now() - refreshed.updatedAt < 2_000, 'heartbeat refreshed updatedAt');
+    assert.ok(fs.statSync(lockFile).mtimeMs > beforeMtime, 'heartbeat also refreshes in-progress.lock mtime');
 
     await reporter.done('done');
     assert.equal(timerCleared, true, 'done() clears heartbeat timer');
@@ -523,6 +528,17 @@ test('SwitchProgressReporter heartbeat refreshes updatedAt and is cleaned up', a
     assert.match(failSnap.text, /切换失败/);
     assert.match(failSnap.text, /模拟失败原因/);
     await r2.close();
+
+    // Very long error message must be truncated in step detail and footer (Telegram < 4096 limit).
+    const r3 = new progressMod.SwitchProgressReporter('teleproto', 'mtcute', home);
+    await r3.init();
+    await r3.set('plugins', 'running');
+    await r3.fail('E'.repeat(9000));
+    const longFailSnap = progressMod.readProgressSnapshot(home);
+    assert.ok(longFailSnap.text.length < 3500, `9000-char failure produced ${longFailSnap.text.length} chars`);
+    assert.ok(longFailSnap.text.length < 4096);
+    assert.equal(longFailSnap.failed, true);
+    await r3.close();
   } finally {
     global.setInterval = origSetInterval;
     global.clearInterval = origClearInterval;
@@ -622,6 +638,35 @@ test('SwitchNotification failureReason validation and failure formatter text', (
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// 8b. Failure notification policy (no stale replay when source never restarted) + READY_TIMEOUT_MS.
+test('failure notification only targets restarted source and READY_TIMEOUT_MS is 180s', () => {
+  const controller = require('../src/utils/versionSwitchController.ts');
+  assert.equal(typeof controller.buildFailureNotification, 'function');
+  const orig = { chatId: 555, msgId: 777 };
+
+  const none = controller.buildFailureNotification({
+    source: 'teleproto',
+    reason: 'convert boom',
+    restartSource: false,
+    originalNotification: orig,
+  });
+  assert.equal(none, null, 'source still live: clear pendingNotification so later restart does not replay failure');
+
+  const restarted = controller.buildFailureNotification({
+    source: 'teleproto',
+    reason: 'convert boom',
+    restartSource: true,
+    originalNotification: orig,
+  });
+  assert.deepEqual(restarted, {
+    chatId: 555, msgId: 777, target: 'teleproto', failureReason: 'convert boom',
+  });
+
+  const ctrlSrc = fs.readFileSync(CONTROLLER_MOD, 'utf8');
+  assert.match(ctrlSrc, /const READY_TIMEOUT_MS = 180_000;/);
+  assert.match(ctrlSrc, /failState\.pendingNotification\s*=\s*buildFailureNotification\(/);
 });
 
 // 9. Non-interactive login guard blocks QR prompt / session reset in non-TTY / TELEBOX_NON_INTERACTIVE.
