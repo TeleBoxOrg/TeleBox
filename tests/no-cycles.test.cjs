@@ -554,7 +554,7 @@ test('versionSwitch modules, barrel, state and core have zero static cycles', ()
   assert.ok(!adj.get(pathsId).has(layoutId) && !adj.get(pathsId).has(repoId), 'paths.ts stays below layout/repo');
   assert.ok(adj.get(installId).has(pathsId), 'install.ts uses node_modules/repo helpers from paths.ts');
   assert.ok(!adj.get(installId).has(layoutId) && !adj.get(installId).has(repoId), 'install.ts stays below layout/repo');
-  assert.ok(adj.get(layoutId).has(pathsId) && adj.get(layoutId).has(installId), 'layout.ts imports paths.ts and install.ts');
+  assert.ok(adj.get(layoutId).has(pathsId) && !adj.get(layoutId).has(installId), 'layout.ts imports paths.ts and not install.ts');
   assert.ok(!adj.get(layoutId).has(repoId), 'layout.ts must not import repo.ts');
   assert.ok(adj.get(repoId).has(layoutId) && adj.get(repoId).has(pathsId), 'repo.ts imports layout.ts and paths.ts');
   assert.ok(adj.get(processId).has(pathsId) && !adj.get(processId).has(layoutId) && !adj.get(processId).has(repoId));

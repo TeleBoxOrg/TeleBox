@@ -401,33 +401,42 @@ test('pm2StartEdition builds start args, sanitizes NODE_OPTIONS and restores env
 // spawnTsxSync / spawnTsxDetached validation and spawn command construction
 // ---------------------------------------------------------------------------
 
-test('spawnTsxSync runs scripts/run-tsx.cjs via process.execPath with resolved script path and cwd', () => {
+test('spawnTsxSync runs scripts directly via node esbuild-register with resolved script path and cwd', () => {
   withTempDir('tb-vsp-spawn-', (tmp) => {
     const repo = makeTeleprotoRepo(path.join(tmp, 'repo'));
-    // Replace fake run-tsx.cjs with a tiny node script that records its argv and cwd.
-    fs.writeFileSync(
-      path.join(repo, 'scripts', 'run-tsx.cjs'),
-      "require('node:fs').writeFileSync(process.argv[2] + '.executed', JSON.stringify({ argv2: process.argv[2], cwd: process.cwd() }));\n",
-    );
+    const esbuildReg = path.join(repo, 'scripts', 'esbuild-register.cjs');
+    fs.writeFileSync(esbuildReg, "'use strict';\n");
     const scriptRel = path.join('scripts', 'task.cjs');
     const scriptAbs = path.join(repo, scriptRel);
-    fs.writeFileSync(scriptAbs, '// placeholder script\n');
+    fs.writeFileSync(
+      scriptAbs,
+      "require('node:fs').writeFileSync(__filename + '.executed', JSON.stringify({ argv: process.argv, cwd: process.cwd() }));\n",
+    );
+
+    const directArgs = processMod.buildDirectNodeArgs(repo, scriptAbs);
+    assert.equal(directArgs.includes(esbuildReg), true);
+    assert.equal(directArgs[directArgs.length - 1], scriptAbs);
+    assert.ok(!directArgs.includes(path.join(repo, 'scripts', 'run-tsx.cjs')));
+    assert.equal('buildDirectNodeArgs' in barrel, false, 'helper not exported on public barrel');
 
     const childEnv = { ...process.env, NODE_OPTIONS: '' };
     const r1 = spawnTsxSync(repo, scriptRel, { stdio: 'pipe', env: childEnv });
     assert.equal(r1.status, 0, r1.stderr && r1.stderr.toString());
     const rec1 = JSON.parse(fs.readFileSync(scriptAbs + '.executed', 'utf8'));
-    assert.equal(rec1.argv2, scriptAbs);
+    assert.equal(rec1.argv[1], scriptAbs);
     assert.equal(fs.realpathSync(rec1.cwd), fs.realpathSync(repo), 'cwd defaults to repoRoot');
 
     const absOutside = path.join(tmp, 'outside.cjs');
-    fs.writeFileSync(absOutside, '// outside\n');
+    fs.writeFileSync(
+      absOutside,
+      "require('node:fs').writeFileSync(__filename + '.executed', JSON.stringify({ argv: process.argv, cwd: process.cwd() }));\n",
+    );
     const workCwd = path.join(tmp, 'cwd-override');
     fs.mkdirSync(workCwd);
     const r2 = spawnTsxSync(repo, absOutside, { cwd: workCwd, stdio: 'pipe', env: childEnv });
     assert.equal(r2.status, 0);
     const rec2 = JSON.parse(fs.readFileSync(absOutside + '.executed', 'utf8'));
-    assert.equal(rec2.argv2, absOutside, 'absolute script path is not re-joined to repoRoot');
+    assert.equal(rec2.argv[1], absOutside, 'absolute script path is not re-joined to repoRoot');
     assert.equal(fs.realpathSync(rec2.cwd), fs.realpathSync(workCwd), 'explicit options.cwd honoured');
 
     assert.throws(
@@ -441,10 +450,11 @@ test('spawnTsxSync runs scripts/run-tsx.cjs via process.execPath with resolved s
       () => spawnTsxSync(emptyDir, 'anything.cjs', { stdio: 'pipe' }),
       (err) =>
         err.message ===
-        `缺少 ${path.join(emptyDir, 'scripts', 'run-tsx.cjs')}（不要依赖 PATH 中的 npx）`,
+        `缺少 ${path.join(emptyDir, 'scripts', 'esbuild-register.cjs')}（不要依赖 PATH 中的 npx）`,
     );
 
     // spawnTsxDetached validates synchronously before spawning — safe to assert without launching anything.
+    assert.throws(() => spawnTsxDetached(emptyDir, 'anything.cjs'), /esbuild-register\.cjs/);
     assert.throws(() => spawnTsxDetached(emptyDir, 'anything.cjs'), /不要依赖 PATH 中的 npx/);
     assert.throws(() => spawnTsxDetached(repo, 'scripts/missing.cjs'), /脚本不存在:/);
   });

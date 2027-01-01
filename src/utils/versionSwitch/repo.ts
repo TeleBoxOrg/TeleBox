@@ -6,7 +6,6 @@ import { DEFAULT_SWITCH_HOME } from "../versionSwitchState";
 import {
   FLAT_DIR_NAMES,
   PEER_DIR_NAME,
-  hasUsableNodeModules,
   isRunnableRepo,
   isValidRepo,
   loadPathCache,
@@ -34,7 +33,9 @@ export function resolveRepoRoot(
     if (!isValidRepo(resolved, version)) {
       throw new Error(`${envKey}=${fromEnv} 不是有效的 ${version} 仓库`);
     }
-    if (options.prepare) ensureNpmInstall(resolved, path.basename(resolved));
+    if (options.prepare && !isRunnableRepo(resolved, version)) {
+      ensureNpmInstall(resolved, path.basename(resolved));
+    }
     savePathCache({ [version]: resolved });
     return resolved;
   }
@@ -61,66 +62,71 @@ export function resolveRepoRoot(
  * Safe to call from controller with progress; never from the live bot hot path.
  */
 export function prepareEdition(version: TeleBoxVersion): string {
-  const home = resolveRuntimeHome();
-  const cache = loadPathCache();
-  const pending = cache.pendingNest;
+  const envKey =
+    version === "teleproto" ? "TELEBOX_TELEPROTO_ROOT" : "TELEBOX_MTCUTE_ROOT";
+  const fromEnv = process.env[envKey]?.trim();
+  if (fromEnv) {
+    const resolved = path.resolve(fromEnv);
+    if (!isValidRepo(resolved, version)) {
+      throw new Error(`${envKey}=${fromEnv} 不是有效的 ${version} 仓库`);
+    }
+    if (!isRunnableRepo(resolved, version)) {
+      ensureNpmInstall(resolved, path.basename(resolved));
+    }
+    savePathCache({ [version]: resolved });
+    return resolved;
+  }
 
-  // Determine layout to choose clone target
   const layout = ensureNestedLayout({ prepareMissing: false });
-  const isFlat = layout.flat;
+  const home = layout.home;
+  const cache = loadPathCache();
+  const other: TeleBoxVersion = version === "teleproto" ? "mtcute" : "teleproto";
+  const otherRoot = layout.roots[other];
 
-  // For flat layout, dest is a sibling directory
-  const dest = isFlat
-    ? path.join(home, FLAT_DIR_NAMES[version][0])
-    : path.join(home, PEER_DIR_NAME[version]);
-  const destLabel = isFlat ? FLAT_DIR_NAMES[version][0] : PEER_DIR_NAME[version];
+  // Prefer the resolved layout root and cached checkout before any directory guess.
+  const candidates: string[] = [
+    layout.roots[version],
+    cache[version] ?? "",
+  ];
+  for (const base of new Set([
+    home,
+    ...(otherRoot ? [path.dirname(otherRoot)] : []),
+  ])) {
+    for (const name of FLAT_DIR_NAMES[version]) {
+      candidates.push(path.join(base, name));
+    }
+  }
+  candidates.push(path.join(home, PEER_DIR_NAME[version]));
 
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (!isValidRepo(candidate, version)) continue;
+    if (!isRunnableRepo(candidate, version)) {
+      ensureNpmInstall(candidate, path.basename(candidate));
+    }
+    savePathCache({ [version]: candidate, runtimeHome: home });
+    return candidate;
+  }
+
+  // No existing checkout anywhere: choose a fresh destination without deleting anything.
   const isPendingFlat =
-    !isFlat &&
-    pending?.version === version &&
-    path.resolve(pending.from) === path.resolve(home);
-
-  if (isPendingFlat) {
-    // Still flat at home until nest after pm2 stop (nested layout only)
-    if (isValidRepo(home, version)) {
-      ensureNpmInstall(home, PEER_DIR_NAME[version]);
-      savePathCache({ [version]: home, runtimeHome: home });
-      return home;
-    }
+    layout.pendingNest?.version === version &&
+    path.resolve(layout.pendingNest.from) === path.resolve(home);
+  if (isPendingFlat && isValidRepo(home, version)) {
+    if (!isRunnableRepo(home, version)) ensureNpmInstall(home, path.basename(home));
+    savePathCache({ [version]: home, runtimeHome: home });
+    return home;
   }
 
-  // For flat layout, check if the flat dest is already valid
-  if (isFlat && isRunnableRepo(dest, version)) {
-    savePathCache({ [version]: dest, runtimeHome: home });
-    return dest;
-  }
-
-  if (isRunnableRepo(dest, version)) {
-    savePathCache({ [version]: dest, runtimeHome: home });
-    return dest;
-  }
-
-  if (isValidRepo(dest, version)) {
-    ensureNpmInstall(dest, destLabel);
-    savePathCache({ [version]: dest, runtimeHome: home });
-    return dest;
-  }
-
-  // Incomplete / empty dir from a previous failed clone
-  if (fs.existsSync(dest)) {
-    const hasPkg = fs.existsSync(path.join(dest, "package.json"));
-    const hasGit = fs.existsSync(path.join(dest, ".git"));
-    if (!hasPkg) {
-      console.log(`[versionSwitch] 删除不完整目录 ${dest}`);
-      fs.rmSync(dest, { recursive: true, force: true });
-    } else if (hasGit && !hasUsableNodeModules(dest)) {
-      ensureNpmInstall(dest, destLabel);
-      if (isRunnableRepo(dest, version)) {
-        savePathCache({ [version]: dest, runtimeHome: home });
-        return dest;
-      }
-    }
-  }
+  const dest = layout.flat
+    ? path.join(
+        otherRoot && path.dirname(otherRoot) !== home ? path.dirname(otherRoot) : home,
+        FLAT_DIR_NAMES[version][0],
+      )
+    : path.join(home, PEER_DIR_NAME[version]);
+  const destLabel = layout.flat ? FLAT_DIR_NAMES[version][0] : PEER_DIR_NAME[version];
 
   console.log(`[versionSwitch] 准备 ${destLabel} → ${dest}`);
   cloneEdition(version, dest);

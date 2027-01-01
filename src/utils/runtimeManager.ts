@@ -70,6 +70,10 @@ import {
 } from "./pluginManager";
 import { resetCircuitBreaker } from "./channelGapBreaker";
 import { loadSwitchState, saveSwitchState, DEFAULT_SWITCH_HOME } from "./versionSwitchState";
+import {
+  formatSwitchNotificationText,
+  writeRuntimeReadyMarker,
+} from "./versionSwitchProgress";
 
 import {
   createGenerationContext,
@@ -279,25 +283,21 @@ async function resolvePendingSwitchNotification(
     const notification = state.pendingNotification;
     if (!notification || notification.target !== currentVersion) return;
 
-    const icon = currentVersion === "teleproto" ? "🟦" : "🟧";
-    const label = currentVersion === "teleproto" ? "TeleBox" : "TeleBox-Next";
-    const other = currentVersion === "teleproto" ? "TeleBox-Next" : "TeleBox";
-    const summary = notification.summary ? `\n\n${notification.summary}` : "";
     // Plain text — msg.edit often has no Markdown parseMode
-    const text =
-      `🎉 切换完成\n\n` +
-      `现在运行：${icon} ${label}` +
-      summary +
-      `\n\n再切回去：发 .switch go（会切到 ${other}）。`;
+    const text = formatSwitchNotificationText(notification, currentVersion);
 
     // Retry editMessage up to 3 times with backoff (handles transient floods / timing)
     let lastErr: Error | null = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        await client.editMessage(notification.chatId, {
-          message: notification.msgId,
-          text,
-        });
+        await withTimeout(
+          client.editMessage(notification.chatId, {
+            message: notification.msgId,
+            text,
+          }),
+          10_000,
+          "switch notification edit",
+        );
         // Success
         state.pendingNotification = null;
         saveSwitchState(state, DEFAULT_SWITCH_HOME);
@@ -333,6 +333,7 @@ async function startFreshRuntime(): Promise<TeleBoxRuntime> {
     // resume autofix steps 4-5 if a fix was in progress before the restart.
     await runStartupHooks();
     runtime.state = "running";
+    writeRuntimeReadyMarker({ version: "teleproto" });
     return runtime;
   } catch (error) {
     runtime.state = "failed";
