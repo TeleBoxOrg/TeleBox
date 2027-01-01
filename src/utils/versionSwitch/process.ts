@@ -82,6 +82,8 @@ export interface SpawnTsxOptions {
   timeout?: number;
   killSignal?: NodeJS.Signals;
   detached?: boolean;
+  maxBuffer?: number;
+  encoding?: BufferEncoding;
 }
 
 export function spawnTsxSync(
@@ -102,7 +104,9 @@ export function spawnTsxSync(
     stdio: options.stdio ?? "inherit",
     timeout: options.timeout,
     killSignal: options.killSignal ?? "SIGKILL",
-  });
+    maxBuffer: options.maxBuffer,
+    encoding: options.encoding,
+  }) as SpawnSyncReturns<Buffer | string>;
 }
 
 const DETACH_BOOTSTRAP = `
@@ -220,7 +224,8 @@ export function pm2StartEdition(
     runPm2(["delete", name], `delete stale ${name}`);
   }
   // Also drop mis-pointed "telebox" if starting mtcute from old flat cwd, etc.
-  const command = "exec node scripts/run-tsx.cjs ./src/index.ts";
+  const nodeBinQuoted = `'${process.execPath.replace(/'/g, "'\\''")}'`;
+  const command = `exec ${nodeBinQuoted} scripts/run-tsx.cjs ./src/index.ts`;
   // mtcute: heap=512MB + RSS threshold=768MB → PM2 restart at 768M
   // teleproto: heap=512MB + RSS threshold=512MB → PM2 restart at 512M
   const maxMemRestart = version === "mtcute" ? "768M" : "512M";

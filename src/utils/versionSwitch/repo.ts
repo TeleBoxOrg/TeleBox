@@ -13,7 +13,11 @@ import {
   resolveRuntimeHome,
   savePathCache,
 } from "./paths";
-import { cloneEdition, ensureNpmInstall } from "./install";
+import {
+  cloneEdition,
+  ensureNativeModulesCompatible,
+  ensureNpmInstall,
+} from "./install";
 import { ensureNestedLayout } from "./layout";
 
 const PLUGIN_REPOS_DIR = path.join(DEFAULT_SWITCH_HOME, "plugin-repos");
@@ -72,6 +76,8 @@ export function prepareEdition(version: TeleBoxVersion): string {
     }
     if (!isRunnableRepo(resolved, version)) {
       ensureNpmInstall(resolved, path.basename(resolved));
+    } else {
+      ensureNativeModulesCompatible(resolved, path.basename(resolved));
     }
     savePathCache({ [version]: resolved });
     return resolved;
@@ -105,6 +111,8 @@ export function prepareEdition(version: TeleBoxVersion): string {
     if (!isValidRepo(candidate, version)) continue;
     if (!isRunnableRepo(candidate, version)) {
       ensureNpmInstall(candidate, path.basename(candidate));
+    } else {
+      ensureNativeModulesCompatible(candidate, path.basename(candidate));
     }
     savePathCache({ [version]: candidate, runtimeHome: home });
     return candidate;
@@ -115,7 +123,11 @@ export function prepareEdition(version: TeleBoxVersion): string {
     layout.pendingNest?.version === version &&
     path.resolve(layout.pendingNest.from) === path.resolve(home);
   if (isPendingFlat && isValidRepo(home, version)) {
-    if (!isRunnableRepo(home, version)) ensureNpmInstall(home, path.basename(home));
+    if (!isRunnableRepo(home, version)) {
+      ensureNpmInstall(home, path.basename(home));
+    } else {
+      ensureNativeModulesCompatible(home, path.basename(home));
+    }
     savePathCache({ [version]: home, runtimeHome: home });
     return home;
   }
