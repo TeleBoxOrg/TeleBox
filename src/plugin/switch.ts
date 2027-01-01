@@ -68,7 +68,7 @@ const T = {
       `在 TeleBox 和 TeleBox-Next 之间切换。`,
       `session 直接转换，不用重新登录。`,
       `两版默认放在同级目录：telebox 与 telebox-next（或 telebox-classic）。`,
-      `嵌套布局会在切换时自动转为扁平同级目录。`,
+      `直接使用现有安装目录（扁平或嵌套均可），不移动仓库目录。`,
       ``,
       `两个子命令：`,
       ``,
@@ -153,6 +153,7 @@ function spawnController(source: TeleBoxVersion, target: TeleBoxVersion): void {
     logFd,
     `\n==== switch ${source} → ${target} @ ${new Date().toISOString()} ====\n`,
   );
+  const pidFile = path.join(logDir, "controller.pid");
   const child = spawnTsxDetached(
     repoRoot,
     path.join(repoRoot, "src", "utils", "versionSwitchController.ts"),
@@ -165,28 +166,27 @@ function spawnController(source: TeleBoxVersion, target: TeleBoxVersion): void {
         SWITCH_SKIP_LOGIN: "0",
         SWITCH_SOURCE: source,
         SWITCH_TARGET: target,
+        TELEBOX_NON_INTERACTIVE: "1",
+        SWITCH_CONTROLLER_PID_FILE: pidFile,
       },
     },
   );
-  child.on("exit", () => {
+  let logFdClosed = false;
+  const closeLogFd = () => {
+    if (logFdClosed) return;
+    logFdClosed = true;
     try {
       fs.closeSync(logFd);
     } catch {
       /* ignore */
     }
-  });
-  // Detach fully: parent must not wait, and PM2 must not track this tree.
+  };
+  child.once("exit", closeLogFd);
+  child.once("error", closeLogFd);
+  // Bootstrap exits immediately after spawning the double-forked controller;
+  // it writes the real controller PID to SWITCH_CONTROLLER_PID_FILE itself.
   child.unref();
-  try {
-    if (child.pid) {
-      fs.writeFileSync(
-        path.join(logDir, "controller.pid"),
-        String(child.pid),
-        { mode: 0o600 },
-      );
-    }
-  } catch { /* ignore */ }
-  console.log(`[switch] controller spawned pid=${child.pid} log=${logPath} (setsid/out-of-tree)`);
+  console.log(`[switch] controller bootstrap spawned pid=${child.pid} log=${logPath}`);
 }
 
 const plugin = new (class extends Plugin {
@@ -252,30 +252,32 @@ const plugin = new (class extends Plugin {
       return;
     }
     clearProgressSnapshot(DEFAULT_SWITCH_HOME);
-    markSwitchInProgress({ source: current, target, reason: "plugin-go" });
-    state.pendingNotification = {
-      chatId,
-      msgId: msg.id,
-      target,
-    };
-    state.pendingLogin = null;
-    state.stagedSecrets = {};
-    saveSwitchState(state, DEFAULT_SWITCH_HOME);
     try {
+      markSwitchInProgress({ source: current, target, reason: "plugin-go" });
+      state.pendingNotification = {
+        chatId,
+        msgId: msg.id,
+        target,
+      };
+      state.pendingLogin = null;
+      state.stagedSecrets = {};
+      saveSwitchState(state, DEFAULT_SWITCH_HOME);
       spawnController(current, target);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      clearSwitchInProgress();
-      await msg.edit({
-        text: [
-          `❌ 无法启动切换`,
-          ``,
-          message,
-          ``,
-          `会在同级目录或原运行时目录下使用 telebox / telebox-next 子目录；`,
-          `没有的那一版会自动创建并下载。`,
-        ].join("\n"),
-      });
+      clearSwitchInProgress(DEFAULT_SWITCH_HOME);
+      try {
+        await msg.edit({
+          text: [
+            `❌ 无法启动切换`,
+            ``,
+            message,
+            ``,
+            `会在同级目录或原运行时目录下使用 telebox / telebox-next 子目录；`,
+            `没有的那一版会自动创建并下载。`,
+          ].join("\n"),
+        });
+      } catch { /* ignore edit failure */ }
       return;
     }
     // Live progress: poll controller's progress.json and edit this message
@@ -298,29 +300,66 @@ async function pollSwitchProgress(
   const MAX_MS = 25 * 60 * 1000; // 25 min (clone+npm can be slow)
   const INTERVAL_MS = 1500;
   let lastText = "";
-  let idleTicks = 0;
+  let missingTicks = 0;
+  let deadPidTicks = 0;
+  let consecutiveEditErrors = 0;
+
+  const notifyAborted = async (reason: string) => {
+    clearSwitchInProgress(DEFAULT_SWITCH_HOME);
+    try {
+      await msg.edit({
+        text: `❌ 切换未正常完成\n\n${reason}\n\n锁已清理，可检查目标版本状态后重新发送 .switch go。`,
+      });
+    } catch { /* ignore */ }
+  };
 
   while (Date.now() - started < MAX_MS) {
     await new Promise((r) => setTimeout(r, INTERVAL_MS));
     const snap = readProgressSnapshot(DEFAULT_SWITCH_HOME);
     if (!snap) {
-      idleTicks += 1;
-      // Controller may take a moment to write first snapshot
-      if (idleTicks > 20) break;
+      missingTicks += 1;
+      if (missingTicks > 40) {
+        await notifyAborted("超过 60 秒未收到控制器进度，切换进程可能已退出。");
+        break;
+      }
       continue;
     }
-    idleTicks = 0;
-    if (snap.text && snap.text !== lastText) {
-      lastText = snap.text;
+    missingTicks = 0;
+    if (snap.text && (snap.text !== lastText || snap.failed || snap.done)) {
       try {
         await msg.edit({ text: snap.text });
+        lastText = snap.text;
+        consecutiveEditErrors = 0;
       } catch (err) {
-        // Message deleted / FLOOD / client dying during stop — stop polling
+        consecutiveEditErrors += 1;
         console.warn("[switch] progress edit failed:", err);
-        break;
+        if (consecutiveEditErrors >= 5) break;
       }
     }
     if (snap.failed || snap.done) break;
+
+    if (Date.now() - started > 60_000) {
+      let lockPid: number | null = null;
+      try {
+        const raw = JSON.parse(
+          fs.readFileSync(path.join(DEFAULT_SWITCH_HOME, "in-progress.lock"), "utf8"),
+        ) as { pid?: unknown };
+        if (typeof raw.pid === "number") lockPid = raw.pid;
+      } catch { /* missing or unreadable lock */ }
+      if (lockPid !== null && lockPid !== process.pid) {
+        let alive = true;
+        try { process.kill(lockPid, 0); } catch (e) {
+          alive = (e as NodeJS.ErrnoException)?.code !== "ESRCH";
+        }
+        deadPidTicks = alive ? 0 : deadPidTicks + 1;
+      } else {
+        deadPidTicks = 0;
+      }
+      if (deadPidTicks >= 3) {
+        await notifyAborted(`控制器进程（PID ${lockPid}）已退出且未完成切换。`);
+        break;
+      }
+    }
   }
 }
 

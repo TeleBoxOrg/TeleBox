@@ -9,12 +9,14 @@ import {
   detectEdition,
   findFlatPeerEdition,
   findNestedEdition,
+  findCurrentInstallRoot,
   isValidRepo,
   loadPathCache,
+  nestedCandidates,
   resolveRuntimeHome,
   savePathCache,
 } from "./paths";
-import { cloneEdition, ensureNpmInstall } from "./install";
+import { spawnSync } from "child_process";
 
 /** Names that must stay at runtime home during flat→nested move. */
 const HOME_RESERVED = new Set([
@@ -207,248 +209,126 @@ export function convertNestedToFlat(home: string): EditionLayout {
  * If the current install is still flat at home root, pendingNest is set
  * and completePendingNest() moves it into a subdir after PM2 stop.
  */
+function listPm2CwdsSafe(): string[] {
+  try {
+    const out = spawnSync("pm2", ["jlist"], {
+      encoding: "utf8",
+      timeout: 3_000,
+    });
+    if (out.status !== 0 || !out.stdout) return [];
+    const list = JSON.parse(out.stdout) as Array<{ pm2_env?: { pm_cwd?: string } }>;
+    return list
+      .map((p) => p.pm2_env?.pm_cwd)
+      .filter((d): d is string => Boolean(d));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Inspect the current flat or nested layout WITHOUT cloning, installing deps or
+ * moving/deleting any user directories. Safe to call on the bot hot path.
+ */
 export function ensureNestedLayout(
-  options: { prepareMissing?: boolean } = {},
+  _options: { prepareMissing?: boolean } = {},
 ): EditionLayout {
-  const prepareMissing = options.prepareMissing === true;
   const home = resolveRuntimeHome();
   const cache = loadPathCache();
-  let pendingNest: PathCache["pendingNest"] | null = cache.pendingNest ?? null;
-
-  // ── Detect layout: flat (sibling dirs) vs nested (subdirs under home) ──
-
-  // Check for nested editions under home
-  const nestedTele =
-    findNestedEdition(home, "teleproto") ??
-    path.join(home, PEER_DIR_NAME.teleproto);
-  const nestedMtcute =
-    findNestedEdition(home, "mtcute") ?? path.join(home, PEER_DIR_NAME.mtcute);
-
-  const teleReady = isValidRepo(nestedTele, "teleproto");
-  const mtcuteReady = isValidRepo(nestedMtcute, "mtcute");
-
-  // Check for flat editions: home itself could be a flat edition root,
-  // or editions could be sibling dirs under home.
   const homeEdition = detectEdition(home);
 
-  // Find flat peer editions by scanning home dir for sibling repos
-  const flatTele = findFlatPeerEdition(path.join(home, "__probe__"), "teleproto");
-  const flatMtcute = findFlatPeerEdition(path.join(home, "__probe__"), "mtcute");
-  // Also check if home itself is a flat edition
-  const flatHomeTele = homeEdition === "teleproto" ? home : null;
-  const flatHomeMtcute = homeEdition === "mtcute" ? home : null;
-
-  // Determine the actual flat paths for each edition
-  const flatTeleRoot = flatTele ?? flatHomeTele;
-  const flatMtcuteRoot = flatMtcute ?? flatHomeMtcute;
-
-  // Is this a flat layout? (at least one edition found as a flat sibling/home)
-  // If flat path equals nested path for a version, it's not a nested edition.
-  // If BOTH flat and nested exist for a version, prefer flat (flat is the default).
-  const flatTeleEqualsNested = flatTeleRoot === nestedTele;
-  const flatMtcuteEqualsNested = flatMtcuteRoot === nestedMtcute;
-  const hasFlatTele = Boolean(flatTeleRoot);
-  const hasFlatMtcute = Boolean(flatMtcuteRoot);
-  const teleReadyEffective = teleReady && !flatTeleEqualsNested && !hasFlatTele;
-  const mtcuteReadyEffective = mtcuteReady && !flatMtcuteEqualsNested && !hasFlatMtcute;
-  const isFlat =
-    Boolean(flatTeleRoot || flatMtcuteRoot) &&
-    !(teleReadyEffective || mtcuteReadyEffective); // not nested
-
-  // ── Flat layout: no nesting needed ──
-  if (isFlat) {
-    // Determine roots: flat paths for found editions, sibling paths for missing
-    const roots: Record<TeleBoxVersion, string> = {
-      teleproto: flatTeleRoot ?? path.join(home, FLAT_DIR_NAMES.teleproto[0]),
-      mtcute: flatMtcuteRoot ?? path.join(home, FLAT_DIR_NAMES.mtcute[0]),
-    };
-
-    // Prefer flat paths over cached paths: if a flat edition was found,
-    // use it. Only fall back to cache if no flat edition exists.
-    const latest = loadPathCache();
-    if (flatTeleRoot && isValidRepo(flatTeleRoot, "teleproto")) {
-      roots.teleproto = flatTeleRoot;
-    } else if (latest.teleproto && isValidRepo(latest.teleproto, "teleproto")) {
-      roots.teleproto = latest.teleproto;
-    }
-    if (flatMtcuteRoot && isValidRepo(flatMtcuteRoot, "mtcute")) {
-      roots.mtcute = flatMtcuteRoot;
-    } else if (latest.mtcute && isValidRepo(latest.mtcute, "mtcute")) {
-      roots.mtcute = latest.mtcute;
-    }
-
-    // Clear any stale pendingNest from a previous nested attempt
-    if (pendingNest) {
-      pendingNest = null;
-      savePathCache({ pendingNest: null });
-    }
-
-    savePathCache({
-      runtimeHome: home,
-      teleproto: roots.teleproto,
-      mtcute: roots.mtcute,
-    });
-
-    // Clean up stale nested directories when flat layout is active
-    // e.g. if /root/telebox (flat) is used, remove stale /root/telebox-classic (nested)
-    for (const version of ["teleproto", "mtcute"] as const) {
-      const nestedPath = path.join(home, PEER_DIR_NAME[version]);
-      const flatPath = roots[version];
-      if (
-        nestedPath !== flatPath &&
-        fs.existsSync(nestedPath) &&
-        isValidRepo(nestedPath, version)
-      ) {
-        console.log(
-          `[versionSwitch] 清理过时的嵌套目录: ${nestedPath} (扁平版已用 ${flatPath})`,
-        );
-        try {
-          fs.rmSync(nestedPath, { recursive: true, force: true });
-        } catch (e) {
-          console.log(`[versionSwitch] 清理失败 (非致命): ${nestedPath}`);
-        }
-      }
-    }
-
-    // Prepare missing editions as flat siblings if requested
-    if (prepareMissing) {
-      for (const version of ["teleproto", "mtcute"] as const) {
-        if (isValidRepo(roots[version], version)) continue;
-        const flatDest = path.join(home, FLAT_DIR_NAMES[version][0]);
-        if (isValidRepo(flatDest, version)) {
-          roots[version] = flatDest;
-          savePathCache({ [version]: flatDest, runtimeHome: home });
-          continue;
-        }
-        if (!fs.existsSync(flatDest) || fs.readdirSync(flatDest).length === 0) {
-          console.log(
-            `[versionSwitch] 准备 ${FLAT_DIR_NAMES[version][0]} → ${flatDest}`,
-          );
-          cloneEdition(version, flatDest);
-          ensureNpmInstall(flatDest, FLAT_DIR_NAMES[version][0]);
-        } else if (fs.existsSync(path.join(flatDest, "package.json"))) {
-          ensureNpmInstall(flatDest, FLAT_DIR_NAMES[version][0]);
-        }
-        if (isValidRepo(flatDest, version)) {
-          roots[version] = flatDest;
-          savePathCache({ [version]: flatDest, runtimeHome: home });
-        }
-      }
-    }
-
-    return { home, roots, pendingNest: null, flat: true };
-  }
-
-  // ── Nested layout (legacy) ──
-  // Flat install still at home root — needs nesting after PM2 stop
-  if (homeEdition && !teleReady && !mtcuteReady) {
-    pendingNest = { version: homeEdition, from: home };
-    savePathCache({
-      runtimeHome: home,
-      pendingNest,
-      // temporary: use flat home as this edition until nest completes
-      [homeEdition]: home,
-    });
-  } else if (homeEdition && homeEdition === "teleproto" && !teleReady) {
-    pendingNest = { version: "teleproto", from: home };
-    savePathCache({ runtimeHome: home, pendingNest, teleproto: home });
-  } else if (homeEdition && homeEdition === "mtcute" && !mtcuteReady) {
-    pendingNest = { version: "mtcute", from: home };
-    savePathCache({ runtimeHome: home, pendingNest, mtcute: home });
-  }
-
-  // Ensure both edition dirs exist (peer clone into home/telebox-xx)
-  for (const version of ["teleproto", "mtcute"] as const) {
-    const dest = path.join(home, PEER_DIR_NAME[version]);
-    const isPendingFlat =
-      pendingNest?.version === version &&
-      path.resolve(pendingNest.from) === path.resolve(home);
-
-    if (isPendingFlat) {
-      // still flat at home — don't clone over it
-      continue;
-    }
-
-    if (isValidRepo(dest, version)) {
-      savePathCache({ [version]: dest, runtimeHome: home });
-      continue;
-    }
-
-    // Cached path elsewhere?
-    const cached = loadPathCache()[version];
-    if (cached && isValidRepo(cached, version) && cached !== dest) {
-      // Prefer nested under home: if dest empty/missing, we could leave external
-      // but user asked for everything under runtime home — clone into dest
-    }
-
-    if (!prepareMissing) {
-      // Plugin path: never block the bot on git clone / npm install
-      if (isValidRepo(dest, version)) {
-        savePathCache({ [version]: dest, runtimeHome: home });
-      }
-      continue;
-    }
-
-    if (!fs.existsSync(dest) || fs.readdirSync(dest).length === 0) {
-      console.log(
-        `[versionSwitch] 在运行时目录下准备 ${PEER_DIR_NAME[version]}`,
-      );
-      cloneEdition(version, dest);
-      ensureNpmInstall(dest, PEER_DIR_NAME[version]);
-    } else if (fs.existsSync(path.join(dest, "package.json"))) {
-      ensureNpmInstall(dest, PEER_DIR_NAME[version]);
-    }
-
-    if (isValidRepo(dest, version)) {
-      savePathCache({ [version]: dest, runtimeHome: home });
-    }
-  }
-
-  // Resolve roots for this moment (flat source may still be `home`)
-  const roots: Record<TeleBoxVersion, string> = {
-    teleproto: isValidRepo(nestedTele, "teleproto")
-      ? nestedTele
-      : homeEdition === "teleproto"
-        ? home
-        : nestedTele,
-    mtcute: isValidRepo(nestedMtcute, "mtcute")
-      ? nestedMtcute
-      : homeEdition === "mtcute"
-        ? home
-        : nestedMtcute,
+  const findFlatUnderHome = (version: TeleBoxVersion): string | null => {
+    const peer = findFlatPeerEdition(path.join(home, "__probe__"), version);
+    if (peer) return peer;
+    return homeEdition === version ? home : null;
   };
 
-  // Fix roots from cache if valid
-  const latest = loadPathCache();
-  if (latest.teleproto && isValidRepo(latest.teleproto, "teleproto")) {
-    roots.teleproto = latest.teleproto;
-  }
-  if (latest.mtcute && isValidRepo(latest.mtcute, "mtcute")) {
-    roots.mtcute = latest.mtcute;
-  }
+  const flatTeleFound = findFlatUnderHome("teleproto");
+  const flatMtcuteFound = findFlatUnderHome("mtcute");
+  const nestedTele = findNestedEdition(home, "teleproto");
+  const nestedMtcute = findNestedEdition(home, "mtcute");
 
-  // Validate peer exists for switch target
-  for (const version of ["teleproto", "mtcute"] as const) {
-    if (!isValidRepo(roots[version], version)) {
-      // try force prepare nested (non-pending)
-      if (!(pendingNest?.version === version && roots[version] === home)) {
-        const dest = path.join(home, PEER_DIR_NAME[version]);
-        cloneEdition(version, dest);
-        ensureNpmInstall(dest, PEER_DIR_NAME[version]);
-        if (isValidRepo(dest, version)) {
-          roots[version] = dest;
-          savePathCache({ [version]: dest, runtimeHome: home });
-        }
-      }
+  const cwdEdition = (() => {
+    try {
+      return detectEdition(process.cwd()) ? process.cwd() : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  // PM2 cwd fallback is only consulted when cwd is not already a TeleBox repo.
+  const pm2Candidates: Partial<Record<TeleBoxVersion, string>> = {};
+  if (!findCurrentInstallRoot()) {
+    for (const cwd of listPm2CwdsSafe()) {
+      const ed = detectEdition(cwd);
+      if (ed && !pm2Candidates[ed]) pm2Candidates[ed] = cwd;
     }
   }
 
+  const pickRoot = (version: TeleBoxVersion): string => {
+    const cached = cache[version];
+    if (cached && isValidRepo(cached, version)) return cached;
+    const flatFound = version === "teleproto" ? flatTeleFound : flatMtcuteFound;
+    if (flatFound && isValidRepo(flatFound, version)) return flatFound;
+    if (cwdEdition && isValidRepo(cwdEdition, version)) return cwdEdition;
+    const nested = version === "teleproto" ? nestedTele : nestedMtcute;
+    if (nested && isValidRepo(nested, version)) return nested;
+    if (pm2Candidates[version] && isValidRepo(pm2Candidates[version]!, version)) {
+      return pm2Candidates[version]!;
+    }
+    return "";
+  };
+
+  const teleResolved = pickRoot("teleproto");
+  const mtcuteResolved = pickRoot("mtcute");
+  const isNestedSubdir = (version: TeleBoxVersion, candidate: string): boolean =>
+    Boolean(candidate) &&
+    nestedCandidates(home, version).some(
+      (n) => path.resolve(n) === path.resolve(candidate),
+    );
+
+  const hasNonNestedRoot =
+    (teleResolved && !isNestedSubdir("teleproto", teleResolved)) ||
+    (mtcuteResolved && !isNestedSubdir("mtcute", mtcuteResolved));
+  const flat = Boolean(hasNonNestedRoot || flatTeleFound || flatMtcuteFound);
+
+  // Legacy flat install sitting directly at runtime home root (not nested yet).
+  // Keep reporting pendingNest for callers that manage that layout manually, but
+  // never move directories here and never let the switch controller move them.
+  if (
+    homeEdition &&
+    (home === path.resolve(teleResolved || home) ||
+      home === path.resolve(mtcuteResolved || home))
+  ) {
+    const isPending =
+      (teleResolved && path.resolve(teleResolved) === path.resolve(home)) ||
+      (mtcuteResolved && path.resolve(mtcuteResolved) === path.resolve(home));
+    if (isPending && !flatTeleFound && !flatMtcuteFound) {
+      const pendingNest = { version: homeEdition, from: home };
+      const roots: Record<TeleBoxVersion, string> = {
+        teleproto: teleResolved || (homeEdition === "teleproto" ? home : path.join(home, FLAT_DIR_NAMES.teleproto[0])),
+        mtcute: mtcuteResolved || (homeEdition === "mtcute" ? home : path.join(home, FLAT_DIR_NAMES.mtcute[0])),
+      };
+      savePathCache({ runtimeHome: home, pendingNest, [homeEdition]: home });
+      return { home, roots, pendingNest, flat: false };
+    }
+  }
+
+  const roots: Record<TeleBoxVersion, string> = {
+    teleproto:
+      teleResolved ||
+      path.join(home, flat ? FLAT_DIR_NAMES.teleproto[0] : PEER_DIR_NAME.teleproto),
+    mtcute:
+      mtcuteResolved ||
+      path.join(home, flat ? FLAT_DIR_NAMES.mtcute[0] : PEER_DIR_NAME.mtcute),
+  };
+
+  const pendingNest: PathCache["pendingNest"] | null = null;
   savePathCache({
     runtimeHome: home,
     teleproto: roots.teleproto,
     mtcute: roots.mtcute,
-    ...(pendingNest ? { pendingNest } : {}),
+    ...(cache.pendingNest ? { pendingNest: null } : {}),
   });
 
-  return { home, roots, pendingNest, flat: false };
+  return { home, roots, pendingNest, flat };
 }

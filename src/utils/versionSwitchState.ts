@@ -30,6 +30,8 @@ export interface SwitchNotification {
   target: TeleBoxVersion;
   /** Optional human-readable migration summary shown after switch completes. */
   summary?: string;
+  /** Populated on rollback so the source version can report the failure reason. */
+  failureReason?: string;
 }
 
 export interface VersionSwitchState {
@@ -103,7 +105,8 @@ function isSwitchNotification(value: unknown): value is SwitchNotification | nul
   return typeof candidate.chatId === "number"
     && typeof candidate.msgId === "number"
     && (candidate.target === "teleproto" || candidate.target === "mtcute")
-    && (candidate.summary === undefined || typeof candidate.summary === "string");
+    && (candidate.summary === undefined || typeof candidate.summary === "string")
+    && (candidate.failureReason === undefined || typeof candidate.failureReason === "string");
 }
 
 function isState(value: unknown): value is VersionSwitchState {

@@ -9,7 +9,27 @@ import type { GenerationContext } from "./generationContext";
 import {
   abortError as sharedAbortError,
   throwIfAborted as sharedThrowIfAborted,
+  withTimeout,
 } from "@utils/asyncHelpers";
+
+const NON_INTERACTIVE_LOGIN_ERROR =
+  "当前 session 未授权或登录失败，非交互模式不进入验证码登录（请检查 session 或回滚源版本）";
+
+export function canPromptInteractiveLogin(
+  env: NodeJS.ProcessEnv = process.env,
+  isTTY: boolean | undefined = process.stdin.isTTY,
+): boolean {
+  return Boolean(isTTY) && env.TELEBOX_NON_INTERACTIVE !== "1";
+}
+
+export function assertInteractiveLoginAllowed(
+  env: NodeJS.ProcessEnv = process.env,
+  isTTY: boolean | undefined = process.stdin.isTTY,
+): void {
+  if (!canPromptInteractiveLogin(env, isTTY)) {
+    throw new Error(NON_INTERACTIVE_LOGIN_ERROR);
+  }
+}
 
 /** Installs a process SIGINT guard that exits cleanly during interactive login.
  *  readline.createInterface captures stdin in raw mode and intercepts SIGINT
@@ -109,7 +129,7 @@ export async function initializeClientSession(
   console.log("Connecting to Telegram...");
 
   throwIfAborted(lifecycle);
-  await client.connect();
+  await withTimeout(client.connect(), 90_000, "client.connect");
   throwIfAborted(lifecycle);
 
   try {
@@ -124,6 +144,7 @@ export async function initializeClientSession(
       throw error;
     }
 
+    assertInteractiveLoginAllowed();
     console.warn(
       "⚠️ Stored session is no longer valid. Clearing it and starting a fresh login."
     );
@@ -131,6 +152,7 @@ export async function initializeClientSession(
     throwIfAborted(lifecycle);
   }
 
+  assertInteractiveLoginAllowed();
   const useQr = await getUserInput("Use QR code login? [y/N]: ", lifecycle);
 
   let loggedIn = false;
@@ -170,7 +192,7 @@ export async function login(): Promise<void> {
 
 async function loginWithPhone(client: TelegramClient, lifecycle?: GenerationContext): Promise<void> {
   throwIfAborted(lifecycle);
-  await client.start({
+  const startPromise = client.start({
     phoneNumber: async () => await getUserInput("Enter phone number (+86...): ", lifecycle),
     password: async () => await getUserInput("Enter 2FA password (if any): ", lifecycle),
     phoneCode: async () => await getUserInput("Enter the verification code: ", lifecycle),
@@ -179,6 +201,11 @@ async function loginWithPhone(client: TelegramClient, lifecycle?: GenerationCont
       closeReadlineInterface();
     },
   });
+  if (canPromptInteractiveLogin()) {
+    await startPromise;
+  } else {
+    await withTimeout(startPromise, 120_000, "client.start");
+  }
   throwIfAborted(lifecycle);
 }
 
