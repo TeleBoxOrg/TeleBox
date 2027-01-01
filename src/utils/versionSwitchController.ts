@@ -298,7 +298,85 @@ function dropUserSpaceSystemPlugins(repoRoot: string): void {
   }
 }
 
-function runSessionConvert(
+const CONVERT_ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+function isConvertNoiseLine(line: string): boolean {
+  return (
+    line.length === 0 ||
+    /^at\s+/.test(line) ||
+    line.includes("CommonJS bundles are deprecated") ||
+    line.includes("Learn more about switching to ESM") ||
+    line.includes("ExperimentalWarning") ||
+    /\(node:\d+\)[^\n]*Warning:/.test(line)
+  );
+}
+
+export function formatSessionConvertError(
+  source: string,
+  target: string,
+  result: {
+    status: number | null;
+    signal: NodeJS.Signals | string | null;
+    error?: Error;
+    stdout?: unknown;
+    stderr?: unknown;
+  },
+): string {
+  const filterLines = (raw: unknown): string[] =>
+    (raw == null ? "" : String(raw))
+      .replace(CONVERT_ANSI_RE, "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => !isConvertNoiseLine(l));
+
+  const stderrLines = filterLines(result.stderr);
+  const stdoutLines = filterLines(result.stdout);
+
+  let cause = "";
+  const fatalIdx = stderrLines.findIndex((l) =>
+    l.includes("[session-convert] Fatal:"),
+  );
+  if (fatalIdx !== -1) {
+    const fatalLines = stderrLines.slice(fatalIdx);
+    const marker = "[session-convert] Fatal:";
+    fatalLines[0] = fatalLines[0]
+      .slice(fatalLines[0].indexOf(marker) + marker.length)
+      .trim();
+    cause = fatalLines.join(" ");
+  } else if (result.error?.message) {
+    cause = result.error.message;
+  } else if (result.signal) {
+    const sigBase =
+      result.signal === "SIGKILL"
+        ? "signal SIGKILL（可能超过 120s 超时或被系统终止）"
+        : `signal ${result.signal}`;
+    const tail = stderrLines.slice(-8).join(" ");
+    cause = tail ? `${sigBase}: ${tail}` : sigBase;
+  } else {
+    const tail = stderrLines.slice(-8).join(" ");
+    const outTail = stdoutLines.slice(-5).join(" ");
+    cause = tail || outTail || `status ${result.status}`;
+  }
+
+  const fullCause = cause.replace(/\s+/g, " ").trim() || `status ${result.status}`;
+  // Compact long absolute paths in the step-detail window so error codes
+  // (e.g. NODE_MODULE_VERSION) remain visible within Telegram's 199-char slice.
+  const compactCause = fullCause
+    .replace(/'(\/[^'\n]*\/([^'/]+))'/g, (_m, _full: string, base: string) => `'…/${base}'`)
+    .replace(/^Error:\s*/, "")
+    .replace(/\bThis version of Node\.js requires\b/g, "needs");
+  const shortCause =
+    compactCause.length > 160 ? compactCause.slice(0, 160) : compactCause;
+  const fullPart =
+    fullCause.length > 1200 ? `${fullCause.slice(0, 1200)}…` : fullCause;
+  return (
+    `会话转换 ${source}→${target} 失败: ${shortCause}\n` +
+    `原因: ${fullPart}\n` +
+    `日志: ${path.join(DEFAULT_SWITCH_HOME, "controller.log")}`
+  );
+}
+
+export function runSessionConvert(
   repoRoots: Record<TeleBoxVersion, string>,
   source: TeleBoxVersion,
   target: TeleBoxVersion,
@@ -319,7 +397,9 @@ function runSessionConvert(
   console.log(`[controller] Converting session ${source} → ${target} via ${script}`);
   const result = spawnTsxSync(mtcuteRoot, script, {
     cwd: mtcuteRoot,
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
     timeout: 120_000,
     killSignal: "SIGKILL",
     env: {
@@ -329,15 +409,18 @@ function runSessionConvert(
       SWITCH_HOME: DEFAULT_SWITCH_HOME,
       TELEBOX_NON_INTERACTIVE: "1",
       TMPDIR: tmpDir,
+      TELEBOX_TELEPROTO_ROOT: repoRoots.teleproto,
+      TELEBOX_MTCUTE_ROOT: repoRoots.mtcute,
     },
   });
+  try {
+    if (result.stdout) process.stdout.write(String(result.stdout));
+  } catch { /* ignore */ }
+  try {
+    if (result.stderr) process.stderr.write(String(result.stderr));
+  } catch { /* ignore */ }
   if (result.error || result.signal || result.status !== 0) {
-    const detail = result.error
-      ? result.error.message
-      : result.signal
-        ? `signal ${result.signal}`
-        : `status ${result.status}`;
-    throw new Error(`Session convert ${source}→${target} failed: ${detail}`);
+    throw new Error(formatSessionConvertError(source, target, result));
   }
 }
 
