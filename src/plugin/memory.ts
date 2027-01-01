@@ -1181,6 +1181,12 @@ class MemoryPlugin extends Plugin {
 
   private async getSystemInfo(): Promise<string> {
     const startTime = Date.now();
+    let username: string;
+    try {
+      username = os.userInfo().username;
+    } catch {
+      username = process.geteuid ? `uid=${process.geteuid()}` : "Unknown";
+    }
     const hostname = os.hostname();
     const platform = os.platform();
     const arch = os.arch();
@@ -1210,7 +1216,7 @@ class MemoryPlugin extends Plugin {
     const scanTime = Date.now() - startTime;
 
     return `<code>
-root@${hostname}
+${htmlEscape(username)}@${htmlEscape(hostname)}
 ----------
 OS: ${systemDetails.osInfo}
 Kernel: ${systemDetails.kernelInfo}
