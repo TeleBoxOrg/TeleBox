@@ -105,6 +105,7 @@ function recording(
     return node;
   }
   const proxies = new Map<string, any>();
+  const proxyPaths = new WeakMap<object, string>();
   function view(path: string[]): any {
     const key = keyOf(path);
     let proxy = proxies.get(key);
@@ -126,16 +127,26 @@ function recording(
             const node = resolve(path);
             return node == null ? false : Reflect.set(node, prop, value);
           }
+          // Self-reassignment of the live recording proxy for this exact path
+          // (e.g. `const list = db.data.arr; list.push(x); db.data.arr = list;`):
+          // pending mutations through the proxy are already recorded in overlay & ops.
+          if (
+            typeof value === "object" &&
+            value !== null &&
+            proxyPaths.get(value) === keyOf([...path, prop])
+          ) {
+            return true;
+          }
+          // Store a plain copy BEFORE dropSubtree() wipes overlay nodes that
+          // `value` may reference (directly or nested inside an object/array);
+          // keeping proxies in the overlay would make path resolution recurse.
+          const stored = typeof value === "object" && value !== null ? clone(value) : value;
           ensureSpine(path);
           // A replaced property invalidates any overlay copies of its
           // previous value or descendants; otherwise reads keep resolving
           // the stale shadowed copy until write().
           dropSubtree?.([...path, prop]);
           proxies.clear();
-          // Store a plain copy: assigned values may embed recording proxies
-          // (plugins cache objects read from data); keeping them in the
-          // overlay would make path resolution recurse into itself.
-          const stored = typeof value === "object" && value !== null ? clone(value) : value;
           const parent = resolve(path);
           const ok = Reflect.set(parent, prop, stored);
           if (ok) ops.push({ path, key: prop, value: Reflect.get(parent, prop) });
@@ -172,6 +183,7 @@ function recording(
         },
       });
       proxies.set(key, proxy);
+      proxyPaths.set(proxy, key);
     }
     return proxy;
   }
@@ -244,10 +256,11 @@ export async function openStore<T extends object>(file: string, init: T): Promis
       return data;
     },
     set data(next: T) {
+      const nextCopy = clone(next);
       overlay.clear();
-      overlay.set(keyOf([]), clone(next));
+      overlay.set(keyOf([]), nextCopy);
       ops.length = 0;
-      ops.push({ root: overlay.get(keyOf([])) });
+      ops.push({ root: nextCopy });
       rec.invalidate();
     },
     async write() {
