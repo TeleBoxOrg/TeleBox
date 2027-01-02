@@ -257,3 +257,92 @@ test(':memory: stores stay independent of the registry', async () => {
   assert.equal(a.data.x, 1);
   assert.equal(b.data.x, 2);
 });
+
+test('mutating a proxied array/object in place and reassigning it persists minimal ops', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'pmcaptcha.json');
+    const jsonl = path.join(dir, 'pmcaptcha.jsonl');
+    const db = await openStore(file, {
+      whitelist_user_ids: [],
+      verified_users: [{ id: 1, name: 'alice' }],
+    });
+
+    // Common plugin pattern: read view, push/update in place, reassign same view
+    const list = db.data.verified_users;
+    list.push({ id: 2, name: 'bob' });
+    db.data.verified_users = list;
+    await db.write();
+
+    assert.equal(db.data.verified_users.length, 2);
+    assert.equal(db.data.verified_users[1].id, 2);
+
+    const lines = fs.readFileSync(jsonl, 'utf8').trim().split('\n');
+    const ops = JSON.parse(lines[lines.length - 1]);
+    assert.ok(
+      !ops.some((op) => op.op === 'replace' && op.path === '/verified_users'),
+      'self-reassignment should not rewrite the entire array',
+    );
+
+    const list2 = db.data.verified_users;
+    list2[1] = { id: 2, name: 'bob-updated' };
+    db.data.verified_users = list2;
+    await db.write();
+
+    const wl = db.data.whitelist_user_ids;
+    wl.push(42);
+    db.data.whitelist_user_ids = wl;
+    await db.write();
+
+    db.close();
+    const reopened = await openStore(file, { whitelist_user_ids: [], verified_users: [] });
+    assert.deepEqual(JSON.parse(JSON.stringify(reopened.data)), {
+      whitelist_user_ids: [42],
+      verified_users: [
+        { id: 1, name: 'alice' },
+        { id: 2, name: 'bob-updated' },
+      ],
+    });
+    reopened.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reassigning a parent or root with references to pending child overlay mutations keeps them', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'nested-reassign.json');
+    const db = await openStore(file, {
+      nested: { a: 1, items: [10] },
+      users: [{ id: 1, name: 'old' }, { id: 2, name: 'drop' }],
+      extra: 0,
+    });
+
+    // Mutate nested child then assign a new parent referencing that child view
+    db.data.nested.items.push(20);
+    db.data.nested = { a: 2, items: db.data.nested.items };
+    await db.write();
+
+    // Mutate element then assign a filtered array containing the element proxy
+    db.data.users[0].name = 'edited';
+    db.data.users = db.data.users.filter((u) => u.id === 1);
+    await db.write();
+
+    // Mutate pending state then reassign root via store.data setter
+    db.data.nested.items.push(30);
+    db.data = { ...db.data, extra: 7 };
+    await db.write();
+
+    db.close();
+    const reopened = await openStore(file, { nested: { a: 0, items: [] }, users: [], extra: 0 });
+    assert.deepEqual(JSON.parse(JSON.stringify(reopened.data)), {
+      nested: { a: 2, items: [10, 20, 30] },
+      users: [{ id: 1, name: 'edited' }],
+      extra: 7,
+    });
+    reopened.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
